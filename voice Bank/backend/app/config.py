@@ -1,10 +1,12 @@
 """Application settings (read from backend/.env or environment variables)."""
+import os
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]      # .../voice Bank/backend
 BASE_DIR = BACKEND_DIR.parent                          # .../voice Bank
+ON_VERCEL = bool(os.environ.get("VERCEL"))   # set by Vercel itself
 
 
 class Settings(BaseSettings):
@@ -41,7 +43,7 @@ class Settings(BaseSettings):
     tz_offset_minutes: int = 330          # IST, used for the "unusual hour" rule
 
     # Text to speech (Microsoft Edge neural voices through the edge-tts package)
-    tts_cache_dir: str = str(BACKEND_DIR / "tts_cache")
+    tts_cache_dir: str = "/tmp/tts_cache" if ON_VERCEL else str(BACKEND_DIR / "tts_cache")
     tts_voice_en: str = "en-IN-NeerjaNeural"
     tts_voice_hi: str = "hi-IN-SwaraNeural"
     tts_voice_kn: str = "kn-IN-SapnaNeural"
@@ -52,7 +54,7 @@ class Settings(BaseSettings):
 
     @property
     def is_production(self) -> bool:
-        return self.app_env.strip().lower() == "production"
+        return ON_VERCEL or self.app_env.strip().lower() == "production"   # a public deploy is never "development"
 
     def production_problems(self) -> list[str]:
         problems = []

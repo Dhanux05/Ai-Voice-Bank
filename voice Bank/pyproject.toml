@@ -1,0 +1,18 @@
+# Used by Vercel (Root Directory = "voice Bank").
+[project]
+name = "ai-voice-bank"
+version = "2.0.0"
+requires-python = ">=3.12"
+# Keep in step with backend/requirements.txt
+dependencies = [
+    "fastapi==0.163.2",
+    "uvicorn[standard]==0.54.0",
+    "pydantic==2.14.3",
+    "pydantic-settings==2.16.3",
+    "bcrypt==5.0.0",
+    "edge-tts==7.3.1",
+    "python-multipart==0.0.34",
+]
+
+[tool.vercel]
+entrypoint = "backend.app.main:app"
