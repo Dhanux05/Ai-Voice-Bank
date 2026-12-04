@@ -56,12 +56,24 @@
       '<button class="linkbtn" data-act="hist" type="button">' + E(A.t("loan.history")) + '</button><div class="hist" hidden></div></article>';
   }
   let loans = [];
+  const LOCALE = { en: "en-IN", hi: "hi-IN", kn: "kn-IN" };
+  /* last 12 months: what was paid and what was still left to pay at the end of each month */
+  function yearChart(a) {
+    const T = a.totals, paid = A.t("loan.chart.paid"), left = A.t("loan.chart.left");
+    const series = [{ key: "paid_total", label: paid, color: A.charts.GREEN }, { key: "remaining", label: left, color: A.charts.BRASS }];
+    const svg = A.charts.draw(a.months, series, { locale: LOCALE[A.getLang()], money: A.ui.money, aria: A.t("loan.chart.aria") });
+    if (!svg) return "";
+    const stat = (l, v) => '<div><small class="muted">' + E(l) + '</small><b class="num">' + E(A.ui.money(Math.round(v)).replace(/\.00$/, "")) + "</b></div>";
+    return '<section class="card lchart" id="lchart"><h3>' + E(A.t("loan.chart.title")) + '</h3><p class="muted small">' + E(A.t("loan.chart.sub")) + "</p>" +
+      '<div class="lstats">' + stat(A.t("loan.chart.borrowed"), T.borrowed) + stat(paid, T.paid) + stat(left, T.remaining) + "</div>" + svg + A.charts.legend(series) + "</section>";
+  }
   async function loadLoans() {
     const box = $("#loans");
     try {
-      const d = await A.api.get("/api/loans");
+      const [d, a] = await Promise.all([A.api.get("/api/loans"), A.api.get("/api/loans/analytics").catch(() => null)]);
       loans = d.loans;
-      box.innerHTML = loans.length ? loans.map(loanCard).join("") :
+      const chart = a && loans.length ? yearChart(a) : "";
+      box.innerHTML = loans.length ? chart + loans.map(loanCard).join("") :
         '<div class="empty card">' + A.icon("loan") + "<b>" + E(A.t("loan.none")) + "</b>" + E(A.t("loan.none.s")) + "</div>";
     } catch (e) { A.ui.toast(A.ui.errMsg(e), "error"); }
   }

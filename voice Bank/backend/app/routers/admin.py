@@ -2,8 +2,10 @@
 Editable: name, phone, balance."""
 import json
 import sqlite3
+from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 
 from ..db import get_db, immediate, iso, ts, utcnow
 from ..errors import AppError
@@ -11,6 +13,7 @@ from ..money import from_paise, to_paise
 from ..schemas import AdminBalanceIn, AdminUpdateIn
 from ..security import admin_required
 from ..services import banking
+from ..services.loan_analytics import loan_analytics
 from .loans import loan_to_dict
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(admin_required)])
@@ -185,6 +188,35 @@ def enable(account_number: int, conn=Depends(get_db)):
     return {"user": _user(_get(conn, account_number))}
 
 
+class RejectIn(BaseModel):
+    note: str | None = None
+
+
+@router.get("/deposit-requests")
+def deposit_requests(status: str = Query("", pattern="^(|Pending|Approved|Rejected)$"), limit: int = Query(100, ge=1, le=300),
+                     conn=Depends(get_db)):
+    rows = conn.execute(
+        """SELECT d.*, a.full_name, a.phone FROM deposit_requests d LEFT JOIN accounts a ON a.account_number=d.account_number
+           WHERE (?='' OR d.status=?) ORDER BY (d.status='Pending') DESC, d.created_at DESC, d.rowid DESC LIMIT ?""",
+        (status, status, limit)).fetchall()
+    pend = conn.execute("SELECT COUNT(*) n, COALESCE(SUM(amount),0) s FROM deposit_requests WHERE status='Pending'").fetchone()
+    return {"pending_count": pend["n"], "pending_amount": pend["s"], "requests": [banking.deposit_request_to_dict(r) for r in rows]}
+
+
+@router.post("/deposit-requests/{request_id}/approve")
+def approve_deposit(request_id: str, conn=Depends(get_db)):
+    with immediate(conn):
+        res = banking.approve_deposit_request(conn, request_id)
+    return {"approved": request_id, "transaction_id": res["transaction_id"], "balance_after": res["balance_after"]}
+
+
+@router.post("/deposit-requests/{request_id}/reject")
+def reject_deposit(request_id: str, body: RejectIn | None = None, conn=Depends(get_db)):
+    with immediate(conn):
+        banking.reject_deposit_request(conn, request_id, body.note if body else None)
+    return {"rejected": request_id}
+
+
 @router.get("/dashboard")
 def dashboard(conn=Depends(get_db)):
     a = conn.execute("""SELECT COUNT(*) n, COALESCE(SUM(disabled),0) dis, COALESCE(SUM(balance),0) total,
@@ -203,6 +235,7 @@ def dashboard(conn=Depends(get_db)):
     alerts = conn.execute("""SELECT r.*, a.full_name FROM risk_events r LEFT JOIN accounts a ON a.account_number=r.account_number
                              WHERE r.level IN ('high','medium') ORDER BY r.id DESC LIMIT 5""").fetchall()
     newest = conn.execute("SELECT * FROM accounts ORDER BY rowid DESC LIMIT 5").fetchall()
+    dep = conn.execute("SELECT COUNT(*) n, COALESCE(SUM(amount),0) s FROM deposit_requests WHERE status='Pending'").fetchone()
     return {
         "users": {"total": a["n"], "disabled": a["dis"], "active": a["n"] - a["dis"], "locked": locked,
                   "total_balance": a["total"], "average_balance": round(a["avg"], 2)},
@@ -216,6 +249,7 @@ def dashboard(conn=Depends(get_db)):
         "alerts": [{"full_name": r["full_name"], "account_number": r["account_number"], "kind": r["kind"], "amount": r["amount"],
                     "level": r["level"], "score": r["score"], "reasons": json.loads(r["reasons"]), "created_at": iso(r["created_at"])} for r in alerts],
         "newest": [_user(r) for r in newest],
+        "deposits": {"pending": dep["n"], "pending_amount": dep["s"]},
     }
 
 
@@ -247,6 +281,19 @@ def loan_stats(conn=Depends(get_db)):
     ).fetchone()
     return {"total_loans": s["total"], "active_loans": s["active"], "closed_loans": s["closed"],
             "total_disbursed": s["disbursed"], "total_outstanding": s["outstanding"]}
+
+
+@router.get("/loans/analytics")
+def loans_analytics(account_number: Optional[int] = Query(None), conn=Depends(get_db)):
+    """Chart data for the whole bank, or for one customer when account_number is given."""
+    if account_number is not None:
+        _get(conn, account_number)
+    d = loan_analytics(conn, account_number)
+    d["borrowers"] = [{"account_number": r["account_number"], "full_name": r["full_name"], "loans": r["n"]} for r in conn.execute(
+        """SELECT l.account_number, a.full_name, COUNT(*) n FROM loans l LEFT JOIN accounts a ON a.account_number=l.account_number
+           GROUP BY l.account_number ORDER BY a.full_name""").fetchall()]
+    d["account_number"] = account_number
+    return d
 
 
 @router.get("/risk-events")

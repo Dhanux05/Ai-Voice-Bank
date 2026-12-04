@@ -417,3 +417,64 @@ def test_admin_disable_enable_and_detail(two_users):
     login(two_users)
     assert two_users.get("/api/admin/transactions?type=Deposit&q=x", headers=H).status_code == 200
     assert two_users.get("/api/admin/loans?status=Active", headers=H).json()["count"] == 1
+
+
+# ---------------------------------------------------------------- deposit needs admin approval
+def test_deposit_is_pending_until_admin_approves(two_users):
+    H = {"X-Admin-Token": "test-admin"}
+    a = login(two_users)
+    before = balance(two_users, a)
+    r = two_users.post("/api/deposit", json={"amount": 500}, headers=a)
+    assert r.status_code == 200 and r.json()["status"] == "Pending"
+    rid = r.json()["request_id"]
+    assert balance(two_users, a) == before                                   # nothing credited yet
+    assert two_users.get("/api/deposit-requests", headers=a).json()["items"][0]["status"] == "Pending"
+    lst = two_users.get("/api/admin/deposit-requests?status=Pending", headers=H).json()
+    assert lst["pending_count"] == 1 and lst["requests"][0]["full_name"] == "Asha Rao"
+    assert two_users.post(f"/api/admin/deposit-requests/{rid}/approve").status_code == 401   # admin only
+    ok = two_users.post(f"/api/admin/deposit-requests/{rid}/approve", headers=H)
+    assert ok.status_code == 200 and balance(two_users, a) == before + 500
+    again = two_users.post(f"/api/admin/deposit-requests/{rid}/approve", headers=H)    # never credited twice
+    assert again.status_code == 409 and again.json()["code"] == "REQUEST_NOT_PENDING"
+    assert balance(two_users, a) == before + 500
+    items = two_users.get("/api/transactions", headers=a).json()["items"]
+    # reject leaves the balance alone; disabled accounts cannot be credited
+    r2 = two_users.post("/api/deposit", json={"amount": 700}, headers=a).json()["request_id"]
+    assert two_users.post(f"/api/admin/deposit-requests/{r2}/reject", json={"note": "no proof"}, headers=H).status_code == 200
+    assert balance(two_users, a) == before + 500
+    r3 = two_users.post("/api/deposit", json={"amount": 100}, headers=a).json()["request_id"]
+    two_users.post("/api/admin/users/100000000001/disable", headers=H)
+    assert two_users.post(f"/api/admin/deposit-requests/{r3}/approve", headers=H).json()["code"] == "ACCOUNT_DISABLED"
+    two_users.post("/api/admin/users/100000000001/enable", headers=H)
+    for _ in range(6):
+        res = two_users.post("/api/deposit", json={"amount": 10}, headers=a)
+    assert res.status_code == 429 and res.json()["code"] == "TOO_MANY_PENDING"
+
+
+def test_loan_analytics_customer_and_admin(two_users):
+    a = login(two_users)
+    H = {"X-Admin-Token": settings.admin_token}
+    empty = two_users.get("/api/loans/analytics", headers=a).json()
+    assert len(empty["months"]) == 12 and empty["totals"]["loans"] == 0
+    assert all(m["paid_total"] == 0 and m["remaining"] == 0 for m in empty["months"])
+    _, res = do_tx(two_users, a, {"kind": "loan_apply", "loan_type": "gold", "amount": 6000, "tenure_months": 3}, ack=True)
+    loan_id = res.json()["loan_id"]
+    _, res = do_tx(two_users, a, {"kind": "loan_pay", "loan_id": loan_id}, ack=True)
+    assert res.status_code == 200, res.text
+    d = two_users.get("/api/loans/analytics", headers=a).json()
+    t, last = d["totals"], d["months"][-1]
+    assert t["loans"] == 1 and t["active"] == 1 and t["borrowed"] == 6000 and t["paid"] > 0
+    loan = two_users.get("/api/loans", headers=a).json()["loans"][0]
+    assert round(t["paid"] + t["remaining"], 2) == loan["total_payable"]
+    assert last["paid_total"] == t["paid"] and last["remaining"] == t["remaining"] and last["lent_in_month"] == 6000
+    assert d["months"][0]["remaining"] == 0                      # nothing a year ago
+    # a customer only ever sees their own numbers; the admin can look at one customer or everyone
+    b = login(two_users, "9876543211", "5678")
+    assert two_users.get("/api/loans/analytics", headers=b).json()["totals"]["loans"] == 0
+    assert two_users.get("/api/admin/loans/analytics").status_code in (401, 403)
+    adm = two_users.get("/api/admin/loans/analytics", headers=H).json()
+    assert adm["totals"]["loans"] == 1 and adm["borrowers"][0]["loans"] == 1
+    acc_no = adm["borrowers"][0]["account_number"]
+    one = two_users.get(f"/api/admin/loans/analytics?account_number={acc_no}", headers=H).json()
+    assert one["totals"] == adm["totals"] and one["account_number"] == acc_no
+    assert two_users.get("/api/admin/loans/analytics?account_number=1", headers=H).json()["code"] == "ACCOUNT_NOT_FOUND"

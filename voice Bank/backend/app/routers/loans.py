@@ -6,6 +6,7 @@ from ..money import from_paise, to_paise
 from ..schemas import EmiIn
 from ..security import current_account
 from ..services import banking
+from ..services.loan_analytics import loan_analytics
 from ..services.emi import LOAN_TYPES, calculate_emi
 
 router = APIRouter(prefix="/api/loans", tags=["loans"])
@@ -58,6 +59,12 @@ def my_loans(acc=Depends(current_account), conn=Depends(get_db)):
         "SELECT * FROM loans WHERE account_number=? ORDER BY applied_date DESC, rowid DESC", (acc["account_number"],)
     ).fetchall()
     return {"loans": [loan_to_dict(r) for r in rows]}
+
+
+@router.get("/analytics")
+def my_analytics(acc=Depends(current_account), conn=Depends(get_db)):
+    """Last 12 months: how much the customer has paid and how much is still left (declared before /{loan_id})."""
+    return loan_analytics(conn, acc["account_number"])
 
 
 @router.get("/{loan_id}")

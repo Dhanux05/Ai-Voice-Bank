@@ -322,3 +322,28 @@ body.sheet-open .mic-dock { display: none; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
 @media print { .topbar, .mic-dock, .toasts { display: none !important; } }
+
+/* deposit requests */
+.seal--wait { background: var(--warn-soft); color: var(--warn); }
+.dreq .tx__dot { background: var(--bg-alt); color: var(--ink-2); }
+.dreq--Pending .tx__dot { background: var(--warn-soft); color: var(--warn); }
+.dreq--Approved .tx__dot { background: var(--ok-soft); color: var(--ok); }
+.dreq--Rejected .tx__dot { background: var(--danger-soft); color: var(--danger); }
+.dreq .tx__amt b { color: var(--ink); }
+
+/* ---------- loan chart (my loans) ---------- */
+.lchart { margin-bottom: 14px; }
+.lchart h3 { margin: 0 0 2px; }
+.lstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 14px; }
+.lstats > div { background: var(--surface); border-radius: 14px; padding: 10px 12px; min-width: 0; }
+.lstats small { display: block; font-size: 0.74rem; line-height: 1.25; }
+.lstats b { display: block; font-size: 0.94rem; margin-top: 3px; white-space: nowrap; }
+
+/* a menu tile lit up by a spoken command (looks like hover, then opens the page) */
+.tile--hl { transform: translateY(-4px) scale(1.025); box-shadow: 0 0 0 3px var(--accent), 0 0 0 10px var(--accent-soft), var(--shadow-2); }
+.tile[data-go="balance"].tile--hl { box-shadow: 0 0 0 3px var(--spark), 0 0 0 10px rgba(217, 168, 78, 0.3), var(--shadow-2); }
+.tile--wide.tile--hl { box-shadow: 0 0 0 3px var(--spark), 0 0 0 10px rgba(217, 168, 78, 0.3), var(--shadow-2); }
+@media (prefers-reduced-motion: no-preference) {
+  .tile--hl { animation: tilePulse 0.9s ease-in-out; }
+  @keyframes tilePulse { 0% { transform: scale(1); } 40% { transform: translateY(-5px) scale(1.04); } 100% { transform: translateY(-4px) scale(1.025); } }
+}

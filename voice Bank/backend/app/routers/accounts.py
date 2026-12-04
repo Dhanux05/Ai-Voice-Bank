@@ -36,5 +36,13 @@ def transactions(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge
 
 @router.post("/deposit")
 def deposit(body: DepositIn, acc=Depends(verified_account), conn=Depends(get_db)):
+    """A deposit is only a request. It is credited after an admin approves it."""
     with immediate(conn):
-        return banking.deposit(conn, acc["account_number"], to_paise(body.amount))
+        return banking.create_deposit_request(conn, acc["account_number"], to_paise(body.amount))
+
+
+@router.get("/deposit-requests")
+def deposit_requests(acc=Depends(verified_account), conn=Depends(get_db)):
+    rows = conn.execute("SELECT * FROM deposit_requests WHERE account_number=? ORDER BY created_at DESC, rowid DESC LIMIT 20",
+                        (acc["account_number"],)).fetchall()
+    return {"items": [banking.deposit_request_to_dict(r) for r in rows]}

@@ -64,6 +64,19 @@ CREATE TABLE IF NOT EXISTS loan_payments (
   FOREIGN KEY (loan_id) REFERENCES loans(loan_id)
 )"""
 
+DEPOSIT_REQ_SQL = """
+CREATE TABLE IF NOT EXISTS deposit_requests (
+  request_id TEXT PRIMARY KEY,
+  account_number INTEGER NOT NULL,
+  amount REAL NOT NULL,
+  status TEXT NOT NULL DEFAULT 'Pending',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  decided_at TEXT,
+  admin_note TEXT,
+  transaction_id TEXT,
+  FOREIGN KEY (account_number) REFERENCES accounts(account_number)
+)"""
+
 SECURITY_SQL = """
 CREATE TABLE IF NOT EXISTS security_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -111,7 +124,7 @@ def _add_column(conn: sqlite3.Connection, table: str, name: str, ddl: str) -> No
 def ensure_schema(conn: sqlite3.Connection) -> list[str]:
     """Create/upgrade tables. Returns human-readable notes (e.g. duplicate phone numbers)."""
     notes: list[str] = []
-    for sql in (ACCOUNTS_SQL, TRANSACTIONS_SQL, LOANS_SQL, LOAN_PAYMENTS_SQL, SECURITY_SQL, RISK_SQL, TOKENS_SQL):
+    for sql in (ACCOUNTS_SQL, TRANSACTIONS_SQL, LOANS_SQL, LOAN_PAYMENTS_SQL, DEPOSIT_REQ_SQL, SECURITY_SQL, RISK_SQL, TOKENS_SQL):
         conn.execute(sql)
     _add_column(conn, "accounts", "pin_attempts", "INTEGER DEFAULT 0")
     _add_column(conn, "accounts", "locked_until", "TEXT")
@@ -123,6 +136,7 @@ def ensure_schema(conn: sqlite3.Connection) -> list[str]:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sec ON security_events(account_number, kind, created_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_risk_acc ON risk_events(account_number, id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_loans_acc ON loans(account_number)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_dreq ON deposit_requests(status, created_at)")
     try:
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS ux_accounts_phone ON accounts(phone) "

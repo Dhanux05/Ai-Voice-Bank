@@ -231,7 +231,7 @@ def apply(conn, account_number: int, kind: str, p: dict) -> dict:
     txid = new_txid()
     amt = pl["amount_paise"]
     bal = balance_paise(acc)
-    base = {"kind": kind, "transaction_id": txid, "timestamp": iso(ts(now)), "amount": from_paise(amt)}
+    base = {"kind": kind, "account_number": account_number, "transaction_id": txid, "timestamp": iso(ts(now)), "amount": from_paise(amt)}
 
     if kind == "withdraw":
         new_bal = bal - amt
@@ -250,7 +250,7 @@ def apply(conn, account_number: int, kind: str, p: dict) -> dict:
                 amount_paise=amt, balance_after_paise=new_s, owner=account_number, when=now)
         _ledger(conn, txid=txid + "_R", from_acc=account_number, to_acc=rec["account_number"], kind="Transfer",
                 amount_paise=amt, balance_after_paise=new_r, owner=rec["account_number"], when=now)
-        return {**base, "from_name": acc["full_name"], "from_phone_masked": mask_digits(acc["phone"] or ""),
+        return {**base, "to_account_number": rec["account_number"], "from_name": acc["full_name"], "from_phone_masked": mask_digits(acc["phone"] or ""),
                 "to_name": rec["full_name"], "to_phone_masked": mask_digits(rec["phone"]),
                 "balance_after": from_paise(new_s)}
 
@@ -307,8 +307,65 @@ def deposit(conn, account_number: int, amount_paise: int) -> dict:
     _set_balance(conn, account_number, new_bal)
     _ledger(conn, txid=txid, from_acc=account_number, to_acc=account_number, kind="Deposit",
             amount_paise=amount_paise, balance_after_paise=new_bal, owner=account_number, when=now)
-    return {"kind": "deposit", "transaction_id": txid, "timestamp": iso(ts(now)), "amount": from_paise(amount_paise),
+    return {"kind": "deposit", "account_number": account_number, "transaction_id": txid, "timestamp": iso(ts(now)), "amount": from_paise(amount_paise),
             "name": acc["full_name"], "balance_after": from_paise(new_bal)}
+
+
+# ---- deposit requests (money is added only after an admin approves) ------------------------------------------
+MAX_PENDING_DEPOSITS = 5
+
+
+def create_deposit_request(conn, account_number: int, amount_paise: int) -> dict:
+    acc = get_account(conn, account_number)
+    n = conn.execute("SELECT COUNT(*) c FROM deposit_requests WHERE account_number=? AND status='Pending'",
+                     (account_number,)).fetchone()["c"]
+    if n >= MAX_PENDING_DEPOSITS:
+        raise AppError("TOO_MANY_PENDING", 429)
+    now = utcnow()
+    rid = "DR" + new_txid()[3:]
+    conn.execute("INSERT INTO deposit_requests(request_id, account_number, amount, status, created_at) VALUES (?,?,?,?,?)",
+                 (rid, account_number, from_paise(amount_paise), "Pending", ts(now)))
+    return {"kind": "deposit_request", "account_number": account_number, "request_id": rid, "status": "Pending", "amount": from_paise(amount_paise),
+            "timestamp": iso(ts(now)), "name": acc["full_name"]}
+
+
+def deposit_request_to_dict(r) -> dict:
+    d = {"request_id": r["request_id"], "account_number": r["account_number"], "amount": r["amount"], "status": r["status"],
+         "created_at": iso(r["created_at"]), "decided_at": iso(r["decided_at"]), "admin_note": r["admin_note"],
+         "transaction_id": r["transaction_id"]}
+    keys = r.keys()
+    if "full_name" in keys:
+        d["full_name"] = r["full_name"]
+    if "phone" in keys:
+        d["phone"] = r["phone"]
+    return d
+
+
+def _pending_request(conn, request_id: str):
+    r = conn.execute("SELECT * FROM deposit_requests WHERE request_id=?", (request_id,)).fetchone()
+    if not r:
+        raise AppError("REQUEST_NOT_FOUND", 404)
+    if r["status"] != "Pending":
+        raise AppError("REQUEST_NOT_PENDING", 409)
+    return r
+
+
+def approve_deposit_request(conn, request_id: str) -> dict:
+    """Call inside an immediate transaction: credits the account exactly once and marks the request Approved."""
+    r = _pending_request(conn, request_id)
+    acc = get_account(conn, r["account_number"])
+    if acc["disabled"]:
+        raise AppError("ACCOUNT_DISABLED", 409)
+    res = deposit(conn, r["account_number"], to_paise(r["amount"]))
+    conn.execute("UPDATE deposit_requests SET status='Approved', decided_at=?, transaction_id=? WHERE request_id=?",
+                 (ts(utcnow()), res["transaction_id"], request_id))
+    return res
+
+
+def reject_deposit_request(conn, request_id: str, note: str | None) -> None:
+    _pending_request(conn, request_id)
+    conn.execute("UPDATE deposit_requests SET status='Rejected', decided_at=?, admin_note=? WHERE request_id=?",
+                 (ts(utcnow()), (note or "").strip()[:200] or None, request_id))
 
 
 # ---- presentation helpers ------------------------------------------------------------------------------------

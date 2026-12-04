@@ -20,6 +20,7 @@
     download: '<path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/>',
     signout: '<path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
     receipt: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3z"/><path d="M9 8h6M9 12h6"/>',
     volume: '<path d="M4 10v4h4l5 4V6L8 10H4z"/><path d="M16.5 9a4 4 0 0 1 0 6"/>',
@@ -268,13 +269,17 @@
     const kind = result.kind;
     const rows = [];
     rows.push([T("r.date"), ui.date(result.timestamp, lang)]);
-    rows.push([T("r.ref"), result.transaction_id]);
+    rows.push([T("r.ref"), result.transaction_id || result.request_id]);
     if (kind === "transfer") {
       rows.push([T("r.from"), result.from_name + " (" + result.from_phone_masked + ")"]);
+      rows.push([T("r.acc"), result.account_number]);
       rows.push([T("r.to"), result.to_name + " (" + result.to_phone_masked + ")"]);
-    } else if (result.name) {
-      rows.push([T("r.from"), result.name]);
+      if (result.to_account_number) rows.push([T("r.toacc"), result.to_account_number]);
+    } else {
+      if (result.name) rows.push([T("r.name"), result.name]);
+      if (result.account_number) rows.push([T("r.acc"), result.account_number]);
     }
+    if (kind === "deposit_request") rows.push([T("tx.status"), T("dep.st." + (result.status || "Pending"))]);
     if (result.loan_name) rows.push([T("tx.loan"), App.ui.loanName(result.loan_name)]);
     rows.push([T("r.amount"), ui.money(result.amount)]);
     if (result.balance_after != null) rows.push([T("r.balance"), ui.money(result.balance_after)]);
@@ -291,7 +296,7 @@
     const blob = new Blob([ui.receiptHtml(result)], { type: "text/html;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "receipt-" + result.transaction_id + ".html";
+    a.download = "receipt-" + (result.transaction_id || result.request_id) + ".html";
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };

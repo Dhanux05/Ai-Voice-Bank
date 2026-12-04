@@ -15,12 +15,12 @@
 
   const MSG = {
     ADMIN_UNAUTHORIZED: "That admin token is not correct.", ADMIN_NOT_CONFIGURED: "ADMIN_TOKEN is not set. Add it to backend/.env and restart the server.",
-    PHONE_EXISTS: "That mobile number belongs to another account.", INVALID_PHONE: "Enter a valid 10-digit mobile number.", INVALID_NAME: "Enter a valid name.",
+    REQUEST_NOT_PENDING: "This request was already decided.", ACCOUNT_DISABLED: "This account is disabled. Enable it first, or reject the request.", PHONE_EXISTS: "That mobile number belongs to another account.", INVALID_PHONE: "Enter a valid 10-digit mobile number.", INVALID_NAME: "Enter a valid name.",
     FIELD_READONLY: "That field cannot be changed.", INVALID_BALANCE: "Enter a valid balance (0 or more, up to 2 decimals).", NETWORK: "Cannot reach the server. Is it running?",
   };
   const msg = (e) => MSG[e.code] || (e.data && e.data.message) || e.message || "Something went wrong.";
   const call = (m, p, b) => { const o = { admin: store.get(), noRedirect: true }; return m === "get" ? A.api.get(p, o) : A.api[m](p, b, o); };
-  function toast(t, bad) { const n = document.createElement("div"); n.className = "toast-a" + (bad ? " toast-a--err" : ""); n.textContent = t; n.setAttribute("role", "status"); document.body.appendChild(n); setTimeout(() => n.remove(), 3200); }
+  function toast(t, bad) { let box = $("#toasts"); if (!box) { box = document.createElement("div"); box.id = "toasts"; document.body.appendChild(box); } const n = document.createElement("div"); n.className = "toast-a" + (bad ? " toast-a--err" : ""); n.textContent = t; n.setAttribute("role", "status"); box.appendChild(n); setTimeout(() => n.remove(), 3200); }
 
   const I = {
     grid: '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
@@ -35,6 +35,7 @@
     x: '<path d="M6 6l12 12M18 6L6 18"/>',
     alert: '<path d="M12 4l9 16H3L12 4z"/><path d="M12 10v4M12 17h.01"/>',
     ban: '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>',
+    chart: '<path d="M4 20V11M10 20V5M16 20v-6M22 20H2"/>',
     check: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.4 2.4 4.6-5"/>',
   };
   const ic = (n) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[n] + "</svg>";
@@ -42,7 +43,9 @@
   const PAGES = [
     { id: "dashboard", label: "Dashboard", icon: "grid", sub: "How the bank is doing right now." },
     { id: "users", label: "Users", icon: "users", sub: "Every customer. Open one to see details, edit or disable." },
+    { id: "deposits", label: "Deposit requests", icon: "wallet", sub: "Customers ask to add money. It is credited only after you approve." },
     { id: "loans", label: "Loans", icon: "loan", sub: "Who borrowed, what they paid and what is left." },
+    { id: "analytics", label: "Loan analytics", icon: "chart", sub: "Repayment charts for the whole bank, or for any one customer." },
     { id: "transactions", label: "Transactions", icon: "swap", sub: "All money movement, newest first." },
     { id: "risk", label: "Risk alerts", icon: "shield", sub: "Transactions flagged by the risk check." },
   ];
@@ -51,7 +54,7 @@
   /* ---------- shell ---------- */
   function brand(host, sub) { host.innerHTML = A.ui.logoMark() + "<div><b>Voice Banking</b><small>" + E(sub) + "</small></div>"; }
   function mountNav() {
-    $("#nav").innerHTML = PAGES.map((p) => '<button type="button" data-p="' + p.id + '">' + ic(p.icon) + "<span>" + p.label + "</span></button>").join("");
+    $("#nav").innerHTML = PAGES.map((p) => '<button type="button" data-p="' + p.id + '">' + ic(p.icon) + "<span>" + p.label + "</span>" + (p.id === "deposits" ? '<span class="count" id="dep-count" hidden></span>' : "") + "</button>").join("");
     $("#nav").addEventListener("click", (ev) => { const b = ev.target.closest("[data-p]"); if (b) go(b.dataset.p); });
     $("#lock").innerHTML = ic("lock") + " Lock panel";
   }
@@ -62,7 +65,29 @@
     $$("#nav button").forEach((b) => { if (b.dataset.p === page) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
     $("#title").textContent = meta.label; $("#subtitle").textContent = meta.sub; $("#bar-actions").innerHTML = ""; document.title = meta.label + " · Admin · Voice Banking";
     $("#view").innerHTML = '<div class="card muted">Loading…</div>';
+    refreshBadge();
     try { await views[page](my); } catch (e) { if (my !== seq) return; if (e.code === "ADMIN_UNAUTHORIZED") { lock(); return; } $("#view").innerHTML = '<div class="card"><b>Could not load this page.</b><p class="muted">' + E(msg(e)) + "</p></div>"; }
+  }
+
+  async function refreshBadge() {
+    try { const d = await call("get", "/api/admin/deposit-requests?status=Pending&limit=1"); const b = $("#dep-count"); if (b) { b.textContent = d.pending_count; b.hidden = !d.pending_count; } } catch (e) { /* ignore */ }
+  }
+  /** Small confirm dialog. Resolves {ok, note} (note only when withNote). */
+  function confirmBox(o) {
+    return new Promise((res) => {
+      const wrap = document.createElement("div"); wrap.className = "modal";
+      wrap.innerHTML = '<div class="modal__card" role="dialog" aria-modal="true"><h3>' + E(o.title) + "</h3><p>" + o.body + "</p>" +
+        (o.withNote ? '<label class="field"><span>Reason (optional, the customer sees it)</span><input class="input" id="m-note" maxlength="120"></label>' : "") +
+        '<div class="actions"><button class="btn ' + (o.danger ? "btn--solid-danger" : "btn--primary") + '" id="m-ok" type="button">' + E(o.ok) + '</button><button class="btn" id="m-no" type="button">Cancel</button></div></div>';
+      const done = (v) => { document.removeEventListener("keydown", key); wrap.remove(); res(v); };
+      const key = (ev) => { if (ev.key === "Escape") done({ ok: false }); };
+      document.addEventListener("keydown", key);
+      wrap.addEventListener("click", (ev) => { if (ev.target === wrap) done({ ok: false }); });
+      $("#overlay").appendChild(wrap);
+      $("#m-ok", wrap).addEventListener("click", () => done({ ok: true, note: o.withNote ? $("#m-note", wrap).value.trim() : "" }));
+      $("#m-no", wrap).addEventListener("click", () => done({ ok: false }));
+      $("#m-ok", wrap).focus();
+    });
   }
 
   /* ---------- dashboard ---------- */
@@ -107,6 +132,7 @@
       const d = await call("get", "/api/admin/dashboard"); if (my !== seq) return;
       const u = d.users, l = d.loans, t = d.transactions, repaidTotal = l.collected;
       $("#view").innerHTML =
+        (d.deposits.pending ? '<div class="banner banner--warn" style="align-items:center">' + ic("wallet") + "<div><b>" + d.deposits.pending + " deposit request" + (d.deposits.pending > 1 ? "s" : "") + " waiting for approval</b><br>" + money0(d.deposits.pending_amount) + ' will be added once you approve.</div><button class="btn btn--sm" style="margin-left:auto" data-go="deposits" type="button">Review</button></div>' : "") +
         '<div class="grid g4">' +
         kpi("Customers", "users", u.total, u.active + " active · " + u.disabled + " disabled" + (u.locked ? " · " + u.locked + " locked" : "")) +
         kpi("Money held", "wallet", money0(u.total_balance), "Average " + money0(u.average_balance) + " per customer", true) +
@@ -143,6 +169,35 @@
       await load();
     },
 
+    async deposits(my) {
+      let f = "Pending";
+      $("#view").innerHTML = '<div class="toolbar"><div class="seg" id="df"><button type="button" data-f="Pending" aria-pressed="true">Pending</button><button type="button" data-f="Approved" aria-pressed="false">Approved</button><button type="button" data-f="Rejected" aria-pressed="false">Rejected</button><button type="button" data-f="" aria-pressed="false">All</button></div></div>' +
+        '<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Requested</th><th>Customer</th><th class="r">Amount</th><th>Request</th><th>Status</th><th class="r">Action</th></tr></thead><tbody id="db2"></tbody></table></div></div>';
+      const badge = (st) => '<span class="badge badge--' + (st === "Approved" ? "ok" : st === "Rejected" ? "danger" : "warn") + '">' + E(st) + "</span>";
+      const load = async () => {
+        const d = await call("get", "/api/admin/deposit-requests?status=" + f); if (my !== seq) return;
+        $("#db2").innerHTML = d.requests.map((r) => "<tr><td>" + E(when(r.created_at)) + "</td><td>" + party(r.full_name, r.account_number) + '</td><td class="r num"><b>' + money(r.amount) + '</b></td><td class="num muted">' + E(r.request_id) + "</td><td>" + badge(r.status) +
+          (r.decided_at ? '<br><small class="muted">' + E(when(r.decided_at)) + "</small>" : "") + (r.admin_note ? '<br><small class="muted">' + E(r.admin_note) + "</small>" : "") + '</td><td class="r">' +
+          (r.status === "Pending" ? '<div class="actions" style="justify-content:flex-end"><button class="btn btn--primary btn--sm" data-ap="' + E(r.request_id) + '" data-amt="' + r.amount + '" data-who="' + E(r.full_name || r.account_number) + '" type="button">Approve</button><button class="btn btn--danger btn--sm" data-rj="' + E(r.request_id) + '" data-amt="' + r.amount + '" data-who="' + E(r.full_name || r.account_number) + '" type="button">Reject</button></div>' : "") + "</td></tr>").join("") ||
+          '<tr><td colspan="6" class="empty">' + (f === "Pending" ? "No deposit requests are waiting." : "Nothing here.") + "</td></tr>";
+        refreshBadge();
+      };
+      $("#df").addEventListener("click", (ev) => { const b = ev.target.closest("[data-f]"); if (!b) return; f = b.dataset.f; $$("#df button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); load().catch((e) => toast(msg(e), true)); });
+      $("#db2").addEventListener("click", async (ev) => {
+        const ap = ev.target.closest("[data-ap]"), rj = ev.target.closest("[data-rj]"), b = ap || rj; if (!b) return;
+        const who = b.dataset.who, amt = money(b.dataset.amt);
+        const c = await confirmBox(ap ? { title: "Approve this deposit?", body: "<b>" + E(amt) + "</b> will be added to <b>" + E(who) + "</b>'s balance now. This cannot be undone.", ok: "Approve and add money" }
+          : { title: "Reject this deposit?", body: "<b>" + E(amt) + "</b> will not be added to <b>" + E(who) + "</b>'s balance.", ok: "Reject request", danger: true, withNote: true });
+        if (!c.ok) return;
+        b.disabled = true;
+        try {
+          await call("post", "/api/admin/deposit-requests/" + (ap ? b.dataset.ap : b.dataset.rj) + (ap ? "/approve" : "/reject"), ap ? undefined : { note: c.note });
+          toast(ap ? "Deposit approved. Balance updated." : "Deposit rejected"); await load();
+        } catch (e) { toast(msg(e), true); b.disabled = false; load().catch(() => {}); }
+      });
+      await load();
+    },
+
     async loans(my) {
       const d = await call("get", "/api/admin/loans"); if (my !== seq) return;
       let f = "all", q = ""; const L = d.loans;
@@ -162,6 +217,27 @@
       $("#lf").addEventListener("click", (ev) => { const b = ev.target.closest("[data-f]"); if (!b) return; f = b.dataset.f; $$("#lf button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); draw(); });
       $("#lb").addEventListener("click", (ev) => { const r = ev.target.closest("[data-open]"); if (r) openUser(parseInt(r.dataset.open, 10), "loans"); });
       draw();
+    },
+
+    async analytics(my) {
+      let acc = "";
+      const series = [{ key: "paid_total", label: "Paid so far", color: A.charts.GREEN }, { key: "remaining", label: "Still to pay", color: A.charts.BRASS }];
+      const flow = [{ key: "lent_in_month", label: "Lent this month", color: A.charts.BRASS }, { key: "paid_in_month", label: "Repaid this month", color: A.charts.GREEN }];
+      const load = async () => {
+        const d = await call("get", "/api/admin/loans/analytics" + (acc ? "?account_number=" + acc : "")); if (my !== seq) return d;
+        const T = d.totals, opt = { locale: "en-IN", money: money0, width: 1000, height: 280 };
+        const none = '<div class="empty-chart">' + (acc ? "This customer has no loan activity in the last 12 months." : "No loan activity in the last 12 months.") + "</div>";
+        $("#ac").innerHTML =
+          '<div class="card"><div class="card__head"><h2>Paid and still to pay, month by month</h2><span>Last 12 months</span></div><div class="chart-scroll">' + (A.charts.draw(d.months, series, Object.assign({ aria: "Loan amount paid and remaining, last 12 months" }, opt)) || none) + "</div>" + A.charts.legend(series) + "</div>" +
+          '<div class="grid g2-1"><div class="card"><div class="card__head"><h2>Lent and repaid each month</h2></div><div class="chart-scroll">' + (A.charts.draw(d.months, flow, Object.assign({ mode: "group", aria: "Loans given and repaid each month" }, opt, { width: 680, height: 240 })) || none) + "</div>" + A.charts.legend(flow) + "</div>" +
+          '<div class="card"><div class="card__head"><h2>Overall repayment</h2></div><div class="donut-wrap">' + A.charts.ring(T.paid, T.remaining, { label: "repaid", aria: "Share of loan money repaid" }) +
+          '<div class="legend"><div><i style="background:' + A.charts.GREEN + '"></i><span>Paid so far</span><span class="num">' + money0(T.paid) + '</span></div><div><i style="background:' + A.charts.BRASS + '"></i><span>Still to pay</span><span class="num">' + money0(T.remaining) + "</span></div></div></div></div></div>";
+        return d;
+      };
+      $("#view").innerHTML = '<div class="toolbar"><label class="muted" for="au" style="font-weight:600">Customer</label><select class="select" id="au" style="width:auto;min-width:240px"><option value="">All customers</option></select></div><div id="ac" class="grid"></div>';
+      const d0 = await load(); if (my !== seq) return;
+      $("#au").innerHTML += d0.borrowers.map((b) => '<option value="' + b.account_number + '">' + E(b.full_name || "Account") + " · " + b.account_number + "</option>").join("");
+      $("#au").addEventListener("change", (ev) => { acc = ev.target.value; load().catch((e) => toast(msg(e), true)); });
     },
 
     async transactions(my) {
@@ -225,7 +301,7 @@
     $("#dx", el).addEventListener("click", closeDrawer);
     $$(".dtabs button", el).forEach((b) => b.addEventListener("click", () => { s.tab = b.dataset.t; s.confirm = false; paint(s); }));
     const body = $("#db", el);
-    if (s.tab === "profile") profile(s, body); else if (s.tab === "transactions") body.innerHTML = userTx(d, u); else if (s.tab === "loans") body.innerHTML = userLoans(d); else body.innerHTML = userRisk(d);
+    if (s.tab === "profile") profile(s, body); else if (s.tab === "transactions") body.innerHTML = userTx(d, u); else if (s.tab === "loans") { body.innerHTML = (d.loans.length ? '<div class="card" id="uchart"><div class="muted">Loading chart…</div></div>' : "") + userLoans(d); if (d.loans.length) userChart(s, u); } else body.innerHTML = userRisk(d);
   }
   function profile(s, body) {
     const d = s.data, u = d.user, sm = d.summary;
@@ -274,6 +350,14 @@
       '<div class="loan__nums"><div><small>Loan amount</small><b class="num">' + money(x.principal) + '</b></div><div><small>Paid so far</small><b class="num pos">' + money(x.amount_paid) + '</b></div><div><small>Remaining to pay</small><b class="num">' + money(x.remaining_payable) + "</b></div>" +
       '<div><small>Monthly EMI</small><b class="num">' + money(x.emi_amount) + "</b></div><div><small>Interest rate</small><b>" + x.interest_rate + '% a year</b></div><div><small>Total payable</small><b class="num">' + money(x.total_payable) + "</b></div></div>" +
       '<div class="loan__foot"><span>' + (x.status === "Active" ? "Next EMI due " + money(x.next_due) + " · " + x.emis_left + " EMIs left" : "Closed " + E(day(x.closed_date))) + "</span><span>" + (x.last_payment ? "Last payment " + E(day(x.last_payment)) : "No payment yet") + "</span></div></div>").join("");
+  }
+  async function userChart(s, u) {
+    const series = [{ key: "paid_total", label: "Paid so far", color: A.charts.GREEN }, { key: "remaining", label: "Still to pay", color: A.charts.BRASS }];
+    try {
+      const d = await call("get", "/api/admin/loans/analytics?account_number=" + u.account_number); const el = $("#uchart"); if (!el || dr !== s) return;
+      const svg = A.charts.draw(d.months, series, { locale: "en-IN", money: money0, aria: "Loan paid and remaining, last 12 months" });
+      el.innerHTML = '<div class="card__head"><h2>Last 12 months</h2></div>' + (svg || '<div class="muted">No loan activity in the last 12 months.</div>') + (svg ? A.charts.legend(series) : "");
+    } catch (e) { const el = $("#uchart"); if (el) el.remove(); }
   }
   function userRisk(d) {
     if (!d.risk_events.length) return '<div class="card muted">No risk alerts for this customer.</div>';

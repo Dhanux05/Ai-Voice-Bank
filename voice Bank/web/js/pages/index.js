@@ -41,6 +41,19 @@
   }
 
   const ROUTES = { deposit: "deposit.html", withdraw: "withdraw.html", balance: "balance.html", transfer: "transfer.html", loan: "loan.html" };
+  /* A spoken "deposit", "withdraw"... lights up that tile for a moment, then opens it. */
+  let picking = false;
+  function pick(k) {
+    if (picking) return;
+    picking = true;
+    A.Voice.stopSpeaking();
+    const tile = $('#v-menu .tile[data-go="' + k + '"]');
+    if (!tile) { location.href = ROUTES[k]; return; }
+    A.$$("#v-menu .tile").forEach((x) => x.classList.remove("tile--hl"));
+    tile.classList.add("tile--hl");
+    tile.scrollIntoView({ block: "center", behavior: "smooth" });
+    setTimeout(() => { location.href = ROUTES[k]; }, 1200);
+  }
   function viewMenu() {
     show("menu");
     const acc = A.session.account() || {};
@@ -50,7 +63,7 @@
     A.Voice.listen((text) => {
       if (A.Voice.is(text, "cmd.signout")) return A.ui.signOut();
       // check the more specific words first (a Kannada "withdraw" contains no deposit word, etc.)
-      for (const k of ["withdraw", "deposit", "balance", "transfer", "loan"]) if (A.Voice.is(text, "cmd." + k)) { location.href = ROUTES[k]; return; }
+      for (const k of ["withdraw", "deposit", "balance", "transfer", "loan"]) if (A.Voice.is(text, "cmd." + k)) { pick(k); return; }
     });
   }
 
