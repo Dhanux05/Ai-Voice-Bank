@@ -109,7 +109,9 @@ def delete_user(account_number: int, conn=Depends(get_db)):
         has_tx = conn.execute("SELECT 1 FROM transactions WHERE from_account=? OR to_account=? LIMIT 1",
                               (account_number, account_number)).fetchone()
         has_loan = conn.execute("SELECT 1 FROM loans WHERE account_number=? LIMIT 1", (account_number,)).fetchone()
-        if has_tx or has_loan:
+        has_request = conn.execute("SELECT 1 FROM deposit_requests WHERE account_number=? LIMIT 1",
+                                   (account_number,)).fetchone()
+        if has_tx or has_loan or has_request:
             raise AppError("ACCOUNT_HAS_HISTORY", 409)
         conn.execute("DELETE FROM accounts WHERE account_number=?", (account_number,))
     return {"deleted": account_number}

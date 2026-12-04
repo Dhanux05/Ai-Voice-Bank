@@ -1,10 +1,12 @@
 import secrets
 import sqlite3
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
+from ..config import settings
 from ..db import get_db, immediate
 from ..errors import AppError
+from ..ratelimit import client_ip, limiter
 from ..schemas import LoginIn, RegisterIn
 from ..security import check_pin, create_session, current_account, hash_pin
 from ..services.banking import get_account_by_phone
@@ -24,25 +26,18 @@ def public_account(row) -> dict:
 
 
 @router.post("/register", status_code=201)
-def register(body: RegisterIn, conn=Depends(get_db)):
-    requested = int(body.account_number) if body.account_number else None
-    if requested is not None and requested <= 0:
-        raise AppError("INVALID_ACCOUNT_NUMBER", 422)
+def register(body: RegisterIn, request: Request, conn=Depends(get_db)):
+    limiter.take("register:" + client_ip(request), settings.register_per_hour, 3600)
     try:
         with immediate(conn):
             if conn.execute("SELECT 1 FROM accounts WHERE phone=?", (body.phone,)).fetchone():
                 raise AppError("PHONE_EXISTS", 409)
-            if requested is not None:
-                account_number = requested
-                if conn.execute("SELECT 1 FROM accounts WHERE account_number=?", (account_number,)).fetchone():
-                    raise AppError("ACCOUNT_EXISTS", 409)
-            else:                                    # random 12-digit number, never starting with 0, guaranteed unused
-                for _ in range(30):
-                    account_number = secrets.randbelow(9 * 10**11) + 10**11
-                    if not conn.execute("SELECT 1 FROM accounts WHERE account_number=?", (account_number,)).fetchone():
-                        break
-                else:
-                    raise AppError("ACCOUNT_EXISTS", 409)
+            for _ in range(30):                      # random 12-digit number, never starting with 0, guaranteed unused
+                account_number = secrets.randbelow(9 * 10**11) + 10**11
+                if not conn.execute("SELECT 1 FROM accounts WHERE account_number=?", (account_number,)).fetchone():
+                    break
+            else:
+                raise AppError("ACCOUNT_EXISTS", 409)
             conn.execute(
                 """INSERT INTO accounts(account_number, full_name, branch_name, balance, pin, phone, pin_attempts, created_at)
                    VALUES (?,?,?,?,?,?,0,datetime('now'))""",
@@ -60,7 +55,8 @@ def register(body: RegisterIn, conn=Depends(get_db)):
 
 
 @router.post("/login")
-def login(body: LoginIn, conn=Depends(get_db)):
+def login(body: LoginIn, request: Request, conn=Depends(get_db)):
+    limiter.take("login:" + client_ip(request), settings.login_per_minute, 60)
     acc = get_account_by_phone(conn, body.phone)
     if not acc:
         raise AppError("INVALID_CREDENTIALS", 401)

@@ -114,18 +114,37 @@
     return out;
   }
 
-  /** Spoken amount -> number. Handles "5000", "5,000", "five thousand" (english words) best-effort. */
+  /* Multiplier words. No \b here: it only understands Latin letters, so it never matched Hindi or Kannada. */
+  const SCALES = [
+    [1e7, "(?<![a-z])crores?(?![a-z])|करोड़|ಕೋಟಿ"],
+    [1e5, "(?<![a-z])(?:lakhs?|lacs?)(?![a-z])|लाख|ಲಕ್ಷ"],
+    [1e3, "(?<![a-z])thousand(?![a-z])|हज़ार|हजार|ಸಾವಿರ"],
+    [100, "(?<![a-z])hundred(?![a-z])|सौ|ನೂರು"],
+  ].map(([value, words]) => [value, words.normalize("NFC")]);
+  const AMOUNT_TOKEN = "\\d+(?:\\.\\d+)?|" + SCALES.map((s) => s[1]).join("|");
+
+  /** Spoken amount -> number. Handles "5,000", "5 हज़ार", "1.5 lakh", "2 lakh 50 thousand". */
   function spokenAmount(text, lang) {
-    const raw = asciiDigits(text).replace(/,/g, "");
-    const m = raw.match(/\d+(?:\.\d+)?/);
-    if (m) {
-      let v = parseFloat(m[0]);
-      if (/\b(lakh|lac|लाख|ಲಕ್ಷ)\b/i.test(raw)) v *= 100000;
-      else if (/\b(thousand|हज़ार|हजार|ಸಾವಿರ)\b/i.test(raw)) v *= 1000;
-      else if (/\b(crore|करोड़|ಕೋಟಿ)\b/i.test(raw)) v *= 1e7;
-      return v;
+    const raw = asciiDigits(text).replace(/,/g, "").normalize("NFC").toLowerCase();
+    let total = 0, current = null, seen = false, scaled = false, end = 0;
+    for (const match of raw.matchAll(new RegExp(AMOUNT_TOKEN, "g"))) {
+      const token = match[0];
+      // the parts of one amount sit next to each other ("2 thousand and 500", not "2 thousand for 3 months")
+      if (seen && !/^\s*(?:(?:and|और|ಮತ್ತು)\s*)?$/.test(raw.slice(end, match.index))) break;
+      end = match.index + token.length;
+      if (/^\d/.test(token)) {
+        if (current !== null) break;           // two separate numbers: keep the first amount
+        current = parseFloat(token);
+        seen = true;
+        continue;
+      }
+      if (current === null) { if (!scaled) continue; break; }
+      const scale = SCALES.find((s) => new RegExp("^(?:" + s[1] + ")$").test(token))[0];
+      if (scale === 100) current *= 100;
+      else { total += current * scale; current = null; }
+      scaled = true;
     }
-    return null;
+    return seen ? Math.round((total + (current || 0)) * 100) / 100 : null;
   }
 
   App.Words = { integer, money, digits, asciiDigits, spokenDigits, spokenAmount, below100 };

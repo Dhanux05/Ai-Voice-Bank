@@ -19,6 +19,8 @@ from .schema import ensure_schema
 
 @contextlib.asynccontextmanager
 async def lifespan(_: FastAPI):
+    if settings.is_production and settings.production_problems():
+        raise RuntimeError("Refusing to start in production: " + "; ".join(settings.production_problems()))
     conn = connect()
     try:
         for note in ensure_schema(conn):
@@ -30,7 +32,15 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="AI Voice Banking", version="2.0.0", lifespan=lifespan)
+CSP = (
+    "default-src 'self'; script-src 'self'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
+    "img-src 'self' data:; media-src 'self' blob: data:; connect-src 'self' blob:; "
+    "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+)
+
+_docs = {"docs_url": None, "redoc_url": None, "openapi_url": None} if settings.is_production else {}
+app = FastAPI(title="AI Voice Banking", version="2.0.0", lifespan=lifespan, **_docs)
 errors.install(app)
 
 app.add_middleware(
@@ -47,6 +57,11 @@ async def security_headers(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")
     response.headers.setdefault("Permissions-Policy", "microphone=(self)")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    if request.url.path not in ("/docs", "/redoc"):          # the dev-only docs pages load from a CDN
+        response.headers.setdefault("Content-Security-Policy", CSP)
+    if settings.is_production:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     if request.url.path.startswith("/api"):
         response.headers.setdefault("Cache-Control", "no-store")
     return response
@@ -57,7 +72,7 @@ def health():
     conn = connect()
     try:
         conn.execute("SELECT 1 FROM accounts LIMIT 1")
-        return {"status": "ok", "db": "ok", "admin_configured": bool(settings.admin_token)}
+        return {"status": "ok", "db": "ok"}
     finally:
         conn.close()
 

@@ -9,15 +9,17 @@ import time
 from collections import defaultdict, deque
 from pathlib import Path
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel, Field
 
 from ..config import settings
 from ..errors import AppError
+from ..ratelimit import client_ip
 
 router = APIRouter(prefix="/api", tags=["tts"])
 
 _hits: dict[str, deque] = defaultdict(deque)
-CACHE_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
+NO_STORE = {"Cache-Control": "no-store"}
 
 
 def voice_for(lang: str) -> str:
@@ -48,29 +50,43 @@ async def synthesize(text: str, voice: str) -> bytes:
     return bytes(audio)
 
 
-@router.get("/tts")
-async def tts(request: Request, lang: str = Query(..., pattern="^(en|hi|kn)$"), text: str = Query(..., min_length=1)):
-    text = " ".join(text.split())[: settings.tts_max_chars]
-    voice = voice_for(lang)
+class TtsIn(BaseModel):
+    lang: str = Field(pattern="^(en|hi|kn)$")
+    text: str = Field(min_length=1, max_length=2000)
+    private: bool = False        # personal speech (name, balance, account number): never written to disk
+
+
+def _trim_cache(cache_dir: Path) -> None:
+    files = sorted(cache_dir.glob("*.mp3"), key=lambda f: f.stat().st_mtime)
+    for old in files[: max(0, len(files) - settings.tts_cache_max_files)]:
+        old.unlink(missing_ok=True)
+
+
+@router.post("/tts")
+async def tts(body: TtsIn, request: Request):
+    """POST, so spoken text never appears in URLs or access logs."""
+    text = " ".join(body.text.split())[: settings.tts_max_chars]
+    voice = voice_for(body.lang)
     key = hashlib.sha1(f"{voice}|{settings.tts_rate}|{text}".encode()).hexdigest()
     cache_dir = Path(settings.tts_cache_dir)
     path = cache_dir / f"{key}.mp3"
 
-    if path.exists():
-        return Response(path.read_bytes(), media_type="audio/mpeg", headers=CACHE_HEADERS)
+    if not body.private and path.exists():
+        return Response(path.read_bytes(), media_type="audio/mpeg", headers=NO_STORE)
 
-    ip = request.client.host if request.client else "?"
-    if not _rate_ok(ip):
+    if not _rate_ok(client_ip(request)):
         raise AppError("RATE_LIMITED", 429)
     try:
         audio = await asyncio.wait_for(synthesize(text, voice), timeout=15)
     except Exception as exc:  # network down, package missing, timeout...
         raise AppError("TTS_UNAVAILABLE", 503, reason=type(exc).__name__)
-    try:
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(audio)
-        tmp.replace(path)
-    except OSError:
-        pass
-    return Response(audio, media_type="audio/mpeg", headers=CACHE_HEADERS)
+    if not body.private:
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_bytes(audio)
+            tmp.replace(path)
+            _trim_cache(cache_dir)
+        except OSError:
+            pass
+    return Response(audio, media_type="audio/mpeg", headers=NO_STORE)

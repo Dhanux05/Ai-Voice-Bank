@@ -180,6 +180,8 @@ def plan_loan_pay(conn, acc, p):
     pay = p.get("amount_paise") or d["next_due"]
     if pay > d["payoff"]:
         raise AppError("AMOUNT_EXCEEDS_DUE", 400, due=from_paise(d["payoff"]))
+    if pay < d["next_due"]:
+        raise AppError("AMOUNT_BELOW_EMI", 400, due=from_paise(d["next_due"]))
     bal = balance_paise(acc)
     if pay > bal:
         raise AppError("INSUFFICIENT_FUNDS", 400, balance=from_paise(bal))

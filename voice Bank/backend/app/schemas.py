@@ -18,7 +18,6 @@ def _digits(value):
 
 
 Phone = Annotated[str, BeforeValidator(_digits), StringConstraints(pattern=r"^\d{10}$")]
-AccountNumber = Annotated[str, BeforeValidator(_digits), StringConstraints(pattern=r"^\d{4,12}$")]
 Pin = Annotated[str, StringConstraints(pattern=r"^\d{4}$")]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=60)]
 Amount = Annotated[Decimal, Field(gt=0, le=Decimal(settings.max_amount), max_digits=12, decimal_places=2)]
@@ -27,7 +26,6 @@ Amount = Annotated[Decimal, Field(gt=0, le=Decimal(settings.max_amount), max_dig
 class RegisterIn(BaseModel):
     full_name: Name
     phone: Phone
-    account_number: Optional[AccountNumber] = None   # normally omitted: the server issues a random number
     pin: Pin
     branch_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)] = "Main Branch"
 

@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from app.config import settings
 from app.db import connect
 from app.main import app
+from app.ratelimit import limiter
 from app.schema import ensure_schema
 from app.security import hash_pin
 
@@ -20,6 +21,7 @@ def db_path(tmp_path):
     settings.db_path = str(tmp_path / "test.db")
     settings.admin_token = "test-admin"
     settings.tts_cache_dir = str(tmp_path / "tts")
+    limiter.reset()
     conn = connect()
     ensure_schema(conn)
     conn.close()

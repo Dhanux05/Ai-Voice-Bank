@@ -14,7 +14,7 @@
   const store = { get: () => { try { return sessionStorage.getItem(KEY); } catch (e) { return null; } }, set: (v) => { try { sessionStorage.setItem(KEY, v); } catch (e) { /* ignore */ } }, del: () => { try { sessionStorage.removeItem(KEY); } catch (e) { /* ignore */ } } };
 
   const MSG = {
-    ADMIN_UNAUTHORIZED: "That admin token is not correct.", ADMIN_NOT_CONFIGURED: "ADMIN_TOKEN is not set. Add it to backend/.env and restart the server.",
+    ADMIN_UNAUTHORIZED: "That admin token is not correct.", RATE_LIMITED: "Too many attempts. Please wait 15 minutes.", ADMIN_NOT_CONFIGURED: "ADMIN_TOKEN is not set. Add it to backend/.env and restart the server.",
     REQUEST_NOT_PENDING: "This request was already decided.", ACCOUNT_DISABLED: "This account is disabled. Enable it first, or reject the request.", PHONE_EXISTS: "That mobile number belongs to another account.", INVALID_PHONE: "Enter a valid 10-digit mobile number.", INVALID_NAME: "Enter a valid name.",
     FIELD_READONLY: "That field cannot be changed.", INVALID_BALANCE: "Enter a valid balance (0 or more, up to 2 decimals).", NETWORK: "Cannot reach the server. Is it running?",
   };

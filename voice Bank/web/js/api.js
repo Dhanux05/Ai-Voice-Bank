@@ -70,6 +70,10 @@
     post: (p, b, o) => request("POST", p, b === undefined ? {} : b, o),
     put: (p, b, o) => request("PUT", p, b, o),
     del: (p, o) => request("DELETE", p, undefined, o),
-    ttsUrl: (lang, text) => base + "/api/tts?lang=" + encodeURIComponent(lang) + "&text=" + encodeURIComponent(text),
+    /** Spoken audio. POST keeps the text out of URLs and server logs. */
+    tts: (lang, text, isPrivate, signal) => fetch(base + "/api/tts", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lang, text, private: !!isPrivate }), signal,
+    }),
   };
 })();

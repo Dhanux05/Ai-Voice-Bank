@@ -65,14 +65,15 @@
            all.find((v) => v.lang.toLowerCase().startsWith(lang)) || null;
   }
 
-  async function fetchServer(lang, text) {
+  async function fetchServer(lang, text, isPrivate) {
     const key = lang + "|" + text;
     if (blobCache.has(key)) return blobCache.get(key);
     if (Date.now() < serverDownUntil) return null;
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 14000);
     try {
-      const res = await fetch(App.api.ttsUrl(lang, text), { signal: ctl.signal });
+      // anything spoken while signed in may contain personal details
+      const res = await App.api.tts(lang, text, isPrivate || App.session.active(), ctl.signal);
       if (!res.ok) { if (res.status === 503) serverDownUntil = Date.now() + 60000; return null; }
       const url = URL.createObjectURL(await res.blob());
       blobCache.set(key, url);
@@ -126,7 +127,7 @@
     try {
       let played = false;
       const tryServer = async () => {
-        const url = await fetchServer(lang, text);
+        const url = await fetchServer(lang, text, opts.private);
         if (!url || V.token !== token) return false;
         try { await playUrl(url); return true; } catch (e) {
           if (e && e.name === "NotAllowedError") { V.unlocked = false; V.pending = { text, opts }; if (App.ui) App.ui.voiceChip(true); }

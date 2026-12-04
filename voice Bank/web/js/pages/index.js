@@ -81,7 +81,7 @@
     A.$$("#v-menu .tile").forEach((t) => t.addEventListener("click", () => { location.href = ROUTES[t.dataset.go]; }));
 
     if (A.session.active()) {
-      A.api.get("/api/auth/me", { noRedirect: true }).then((a) => { A.session.setAccount(a); viewMenu(); }).catch(() => { A.session.clear(); viewSplash(); });
+      A.api.get("/api/auth/me", { noRedirect: true }).then((a) => { A.session.setAccount(a); }).catch(() => { A.session.clear(); viewSplash(); });
       viewMenu();
     } else if (ss.get("avb_step") === "auth" && ss.get("avb_langok")) viewAuth();
     else viewSplash();

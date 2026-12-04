@@ -60,7 +60,7 @@
         $("#v-form").hidden = true; $("#v-ok").hidden = false;
         $("#ok-sub").textContent = A.t("reg.ok.sub", { acc: acc.account_number });
         window.scrollTo(0, 0);
-        A.Voice.speak(A.t("reg.say.ok", { acc: A.Words.digits(acc.account_number) }));
+        A.Voice.speak(A.t("reg.say.ok", { acc: A.Words.digits(acc.account_number) }), { private: true });
         A.Voice.listen((t) => { if (A.Voice.is(t, "cmd.login") || A.Voice.is(t, "yes")) location.href = "login.html"; });
       } catch (e) {
         const map = { PHONE_EXISTS: "phone", INVALID_PHONE: "phone", INVALID_NAME: "name", PIN_FORMAT: "pin" };

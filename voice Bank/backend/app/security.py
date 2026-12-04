@@ -8,11 +8,12 @@ import time
 from datetime import timedelta
 
 import bcrypt
-from fastapi import Depends, Header
+from fastapi import Depends, Header, Request
 
 from .config import settings
 from .db import get_db, immediate, parse_ts, ts, utcnow
 from .errors import AppError
+from .ratelimit import client_ip, limiter
 
 
 # ---- PIN hashing ---------------------------------------------------------------------------------
@@ -36,43 +37,46 @@ def verify_pin(stored, pin: str) -> bool:
 
 
 def check_pin(conn, acc, pin: str, *, login: bool = False) -> None:
-    """Verify PIN with lockout. Raises AppError. Failures are committed (never rolled back)."""
-    now = utcnow()
-    if acc["disabled"]:
-        raise AppError("ACCOUNT_DISABLED", 403)
-    if acc["locked_until"]:
-        until = parse_ts(acc["locked_until"])
-        if until > now:
-            raise AppError("ACCOUNT_LOCKED", 423, minutes=max(1, math.ceil((until - now).total_seconds() / 60)))
+    """Verify PIN with lockout. Raises AppError. Failures are committed (never rolled back).
 
-    if verify_pin(acc["pin"], pin):
-        new_pin = acc["pin"] if is_hashed(acc["pin"]) else hash_pin(pin)
-        conn.execute(
-            "UPDATE accounts SET pin_attempts=0, locked_until=NULL, pin=? WHERE account_number=?",
-            (new_pin, acc["account_number"]),
-        )
-        return
-
-    locked = False
-    attempts = 0
+    The lock check, the PIN check and the attempt counter share one write transaction and re-read the
+    account inside it, so parallel requests cannot get more guesses than the limit. Call it outside
+    any other transaction.
+    """
+    acc_no = acc["account_number"]
+    error = None
     with immediate(conn):
-        row = conn.execute("SELECT pin_attempts FROM accounts WHERE account_number=?", (acc["account_number"],)).fetchone()
-        attempts = (row["pin_attempts"] or 0) + 1
-        conn.execute("INSERT INTO security_events(account_number, kind) VALUES (?, 'pin_fail')", (acc["account_number"],))
-        if attempts >= settings.max_pin_attempts:
-            until = ts(now + timedelta(minutes=settings.lock_minutes))
+        now = utcnow()
+        row = conn.execute("SELECT * FROM accounts WHERE account_number=?", (acc_no,)).fetchone()
+        until = parse_ts(row["locked_until"]) if row and row["locked_until"] else None
+        if not row:
+            error = AppError("UNAUTHORIZED", 401)
+        elif row["disabled"]:
+            error = AppError("ACCOUNT_DISABLED", 403)
+        elif until and until > now:
+            error = AppError("ACCOUNT_LOCKED", 423, minutes=max(1, math.ceil((until - now).total_seconds() / 60)))
+        elif verify_pin(row["pin"], pin):
+            new_pin = row["pin"] if is_hashed(row["pin"]) else hash_pin(pin)
             conn.execute(
-                "UPDATE accounts SET pin_attempts=0, locked_until=? WHERE account_number=?",
-                (until, acc["account_number"]),
+                "UPDATE accounts SET pin_attempts=0, locked_until=NULL, pin=? WHERE account_number=?", (new_pin, acc_no)
             )
-            locked = True
         else:
-            conn.execute("UPDATE accounts SET pin_attempts=? WHERE account_number=?", (attempts, acc["account_number"]))
-    if locked:
-        raise AppError("ACCOUNT_LOCKED", 423, minutes=settings.lock_minutes)
-    if login:
-        raise AppError("INVALID_CREDENTIALS", 401)
-    raise AppError("INVALID_PIN", 401, attempts_left=settings.max_pin_attempts - attempts)
+            attempts = (row["pin_attempts"] or 0) + 1
+            conn.execute("INSERT INTO security_events(account_number, kind) VALUES (?, 'pin_fail')", (acc_no,))
+            if attempts >= settings.max_pin_attempts:
+                conn.execute(
+                    "UPDATE accounts SET pin_attempts=0, locked_until=? WHERE account_number=?",
+                    (ts(now + timedelta(minutes=settings.lock_minutes)), acc_no),
+                )
+                error = AppError("ACCOUNT_LOCKED", 423, minutes=settings.lock_minutes)
+            else:
+                conn.execute("UPDATE accounts SET pin_attempts=? WHERE account_number=?", (attempts, acc_no))
+                if login:
+                    error = AppError("INVALID_CREDENTIALS", 401)
+                else:
+                    error = AppError("INVALID_PIN", 401, attempts_left=settings.max_pin_attempts - attempts)
+    if error:
+        raise error
 
 
 # ---- session tokens (stateless, HMAC signed) ----------------------------------------------------------
@@ -126,8 +130,11 @@ def verified_account(acc=Depends(current_account), x_pin: str | None = Header(de
     return conn.execute("SELECT * FROM accounts WHERE account_number=?", (acc["account_number"],)).fetchone()
 
 
-def admin_required(x_admin_token: str | None = Header(default=None)) -> None:
+def admin_required(request: Request, x_admin_token: str | None = Header(default=None)) -> None:
     if not settings.admin_token:
         raise AppError("ADMIN_NOT_CONFIGURED", 503)
-    if not x_admin_token or not hmac.compare_digest(x_admin_token, settings.admin_token):
+    key = "admin:" + client_ip(request)
+    limiter.check(key, settings.admin_failures_per_15_min, 900)
+    if not x_admin_token or not hmac.compare_digest(x_admin_token.encode(), settings.admin_token.encode()):
+        limiter.hit(key, 900)
         raise AppError("ADMIN_UNAUTHORIZED", 401)

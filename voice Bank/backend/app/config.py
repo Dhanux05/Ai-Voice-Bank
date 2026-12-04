@@ -10,6 +10,9 @@ BASE_DIR = BACKEND_DIR.parent                          # .../voice Bank
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=str(BACKEND_DIR / ".env"), extra="ignore")
 
+    # "production" enforces strong secrets, hides the API docs and sends HSTS
+    app_env: str = "development"
+
     # Storage / serving
     db_path: str = str(BASE_DIR / "bank.db")
     web_dir: str = str(BASE_DIR / "web")
@@ -24,6 +27,9 @@ class Settings(BaseSettings):
     session_minutes: int = 60
     max_pin_attempts: int = 5
     lock_minutes: int = 15
+    login_per_minute: int = 15                  # per IP address
+    register_per_hour: int = 20                 # per IP address
+    admin_failures_per_15_min: int = 10         # per IP address
 
     # Money rules
     max_amount: int = 10_000_000          # rupees, per transaction
@@ -42,6 +48,19 @@ class Settings(BaseSettings):
     tts_rate: str = "-5%"
     tts_max_chars: int = 400
     tts_per_minute: int = 90
+    tts_cache_max_files: int = 500
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.strip().lower() == "production"
+
+    def production_problems(self) -> list[str]:
+        problems = []
+        if self.secret_key == "dev-secret-change-me" or self.secret_key.startswith("replace-") or len(self.secret_key) < 32:
+            problems.append("SECRET_KEY must be a random value of at least 32 characters")
+        if self.admin_token.startswith("replace-") or len(self.admin_token) < 24:
+            problems.append("ADMIN_TOKEN must be a random value of at least 24 characters")
+        return problems
 
 
 settings = Settings()

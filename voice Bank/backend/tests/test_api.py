@@ -33,16 +33,20 @@ def test_register_and_login(client):
 
 
 def test_register_duplicates_and_bad_input(client):
-    body = {"full_name": "Kiran K", "phone": "9000000001", "account_number": "1234", "pin": "4321"}
+    body = {"full_name": "Kiran K", "phone": "9000000001", "pin": "4321"}
     assert client.post("/api/auth/register", json=body).status_code == 201
-    r = client.post("/api/auth/register", json={**body, "account_number": "9999"})
+    r = client.post("/api/auth/register", json=body)
     assert r.status_code == 409 and r.json()["code"] == "PHONE_EXISTS"
-    r = client.post("/api/auth/register", json={**body, "phone": "9000000002"})
-    assert r.status_code == 409 and r.json()["code"] == "ACCOUNT_EXISTS"
     for bad, code in [({"pin": "12"}, "PIN_FORMAT"), ({"phone": "123"}, "INVALID_PHONE"),
-                      ({"account_number": "12"}, "INVALID_ACCOUNT_NUMBER"), ({"full_name": "K"}, "INVALID_NAME")]:
-        r = client.post("/api/auth/register", json={**body, "phone": "9000000009", "account_number": "5555", **bad})
+                      ({"full_name": "K"}, "INVALID_NAME")]:
+        r = client.post("/api/auth/register", json={**body, "phone": "9000000009", **bad})
         assert r.status_code == 422 and r.json()["code"] == code, (bad, r.text)
+
+
+def test_client_cannot_choose_account_number(client):
+    r = client.post("/api/auth/register", json={"full_name": "Pick Num", "phone": "9000000001",
+                                                "pin": "4321", "account_number": "1111"})
+    assert r.status_code == 201 and len(str(r.json()["account_number"])) == 12
 
 
 def test_pin_is_hashed_and_never_returned(two_users):
@@ -345,11 +349,11 @@ def test_tts_validation_and_cache(client, monkeypatch):
         return b"ID3-fake-" + voice.encode()
 
     monkeypatch.setattr(tts_mod, "synthesize", fake)
-    r = client.get("/api/tts", params={"lang": "kn", "text": "ನಮಸ್ಕಾರ"})
+    r = client.post("/api/tts", json={"lang": "kn", "text": "ನಮಸ್ಕಾರ"})
     assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg" and b"kn-IN" in r.content
     monkeypatch.setattr(tts_mod, "synthesize", None)                       # second call must come from disk cache
-    assert client.get("/api/tts", params={"lang": "kn", "text": "ನಮಸ್ಕಾರ"}).status_code == 200
-    assert client.get("/api/tts", params={"lang": "fr", "text": "x"}).status_code == 422
+    assert client.post("/api/tts", json={"lang": "kn", "text": "ನಮಸ್ಕಾರ"}).status_code == 200
+    assert client.post("/api/tts", json={"lang": "fr", "text": "x"}).status_code == 422
 
 
 def test_tts_unavailable_is_reported(client, monkeypatch):
@@ -359,7 +363,7 @@ def test_tts_unavailable_is_reported(client, monkeypatch):
         raise OSError("offline")
 
     monkeypatch.setattr(tts_mod, "synthesize", boom)
-    r = client.get("/api/tts", params={"lang": "hi", "text": "नमस्ते"})
+    r = client.post("/api/tts", json={"lang": "hi", "text": "नमस्ते"})
     assert r.status_code == 503 and r.json()["code"] == "TTS_UNAVAILABLE"
 
 
@@ -478,3 +482,73 @@ def test_loan_analytics_customer_and_admin(two_users):
     one = two_users.get(f"/api/admin/loans/analytics?account_number={acc_no}", headers=H).json()
     assert one["totals"] == adm["totals"] and one["account_number"] == acc_no
     assert two_users.get("/api/admin/loans/analytics?account_number=1", headers=H).json()["code"] == "ACCOUNT_NOT_FOUND"
+
+
+# ---------------------------------------------------------------- production hardening
+def test_parallel_wrong_pins_cannot_beat_the_lockout(two_users):
+    codes, barrier = [], threading.Barrier(12)
+
+    def guess(i):
+        barrier.wait()
+        codes.append(two_users.post("/api/auth/login", json={"phone": "9876543210", "pin": f"{i:04d}"}).json()["code"])
+
+    threads = [threading.Thread(target=guess, args=(i,)) for i in range(12)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert codes.count("INVALID_CREDENTIALS") == settings.max_pin_attempts - 1
+    assert codes.count("ACCOUNT_LOCKED") == 12 - (settings.max_pin_attempts - 1)
+
+
+def test_loan_payment_below_emi_is_rejected(two_users):
+    a = login(two_users)
+    _, res = do_tx(two_users, a, {"kind": "loan_apply", "loan_type": "gold", "amount": 6000, "tenure_months": 3}, ack=True)
+    r = two_users.post("/api/tx/preview", json={"kind": "loan_pay", "loan_id": res.json()["loan_id"], "amount": 1}, headers=a)
+    assert r.status_code == 400 and r.json()["code"] == "AMOUNT_BELOW_EMI"
+
+
+def test_delete_user_with_deposit_request_is_refused_cleanly(two_users):
+    H = {"X-Admin-Token": settings.admin_token}
+    a = login(two_users)
+    rid = two_users.post("/api/deposit", json={"amount": 10}, headers=a).json()["request_id"]
+    two_users.post(f"/api/admin/deposit-requests/{rid}/reject", headers=H)
+    r = two_users.delete("/api/admin/users/100000000001", headers=H)
+    assert r.status_code == 409 and r.json()["code"] == "ACCOUNT_HAS_HISTORY"
+
+
+def test_new_preview_cancels_the_previous_one(two_users):
+    a = login(two_users)
+    body = {"kind": "withdraw", "amount": 100}
+    first = two_users.post("/api/tx/preview", json=body, headers=a).json()["token"]
+    two_users.post("/api/tx/preview", json=body, headers=a)
+    r = two_users.post("/api/tx/confirm", json={"token": first, "pin": "1234"}, headers=a)
+    assert r.json()["code"] == "TOKEN_USED"
+
+
+def test_private_speech_is_not_written_to_disk(client, monkeypatch):
+    from pathlib import Path
+    from app.routers import tts as tts_mod
+
+    async def fake(text, voice):
+        return b"mp3"
+
+    monkeypatch.setattr(tts_mod, "synthesize", fake)
+    r = client.post("/api/tts", json={"lang": "en", "text": "your balance", "private": True})
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    assert not list(Path(settings.tts_cache_dir).glob("*.mp3"))
+
+
+def test_login_and_admin_rate_limits(client, monkeypatch):
+    monkeypatch.setattr(settings, "login_per_minute", 2)
+    monkeypatch.setattr(settings, "admin_failures_per_15_min", 2)
+    body = {"phone": "9000000000", "pin": "0000"}
+    assert [client.post("/api/auth/login", json=body).status_code for _ in range(3)] == [401, 401, 429]
+    bad = {"X-Admin-Token": "wrong"}
+    assert [client.get("/api/admin/stats", headers=bad).status_code for _ in range(3)] == [401, 401, 429]
+
+
+def test_security_headers_and_production_checks(client, monkeypatch):
+    h = client.get("/").headers
+    assert h["x-frame-options"] == "DENY" and "frame-ancestors 'none'" in h["content-security-policy"]
+    monkeypatch.setattr(settings, "secret_key", "dev-secret-change-me")
+    monkeypatch.setattr(settings, "admin_token", "short")
+    assert len(settings.production_problems()) == 2

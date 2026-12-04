@@ -30,7 +30,7 @@
     $("#dreq-h").hidden = !has; $("#dreq").hidden = !has;
     const cls = { Pending: "badge--warn", Approved: "badge--ok", Rejected: "badge--danger" };
     $("#dreq").innerHTML = d.items.map((r) => '<li class="tx dreq dreq--' + r.status + '"><span class="tx__dot">' + A.icon(r.status === "Pending" ? "clock" : r.status === "Approved" ? "check" : "alert") + "</span>" +
-      '<div class="tx__main"><div class="tx__title">' + E(A.t("tx.Deposit")) + '</div><div class="tx__time">' + E(A.ui.date(r.created_at)) + "</div></div>" +
+      '<div class="tx__main"><div class="tx__title">' + E(A.t("tx.Deposit")) + '</div><div class="tx__time">' + E(A.ui.date(r.created_at)) + "</div>" + (r.status === "Rejected" && r.admin_note ? '<div class="tx__time">' + E(r.admin_note) + "</div>" : "") + "</div>" +
       '<div class="tx__amt num"><b>' + E(A.ui.money(r.amount)) + '</b><span class="badge ' + cls[r.status] + '">' + E(A.t("dep.st." + r.status)) + "</span></div></li>").join("");
   }
 
