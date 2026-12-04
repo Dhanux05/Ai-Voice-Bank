@@ -2,11 +2,11 @@
 (function () {
   const App = (window.App = window.App || {});
 
-  // Same-origin when served by FastAPI (http://localhost:5000). If the page is opened from another dev server, point at :5000.
+  // Same-origin when served by FastAPI (http://localhost:5000). If opened as a file or from Live Server (5500/5501), point at :5000.
   const base = (function () {
     const h = location.hostname;
     const local = h === "localhost" || h === "127.0.0.1" || location.protocol === "file:";
-    if (location.protocol === "file:" || (local && location.port && location.port !== "5000")) return "http://localhost:5000";
+    if (location.protocol === "file:" || (local && ["5500", "5501"].includes(location.port))) return "http://localhost:5000";
     return "";
   })();
 
