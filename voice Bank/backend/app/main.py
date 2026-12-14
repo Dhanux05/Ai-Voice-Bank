@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from . import errors
 from .config import settings
 from .db import connect
-from .routers import accounts, admin, auth, face, loans, tts, tx
+from .routers import accounts, admin, auth, face, loans, savings, tts, tx
 from .schema import ensure_schema
 
 
@@ -77,7 +77,7 @@ def health():
         conn.close()
 
 
-for r in (auth.router, face.router, accounts.router, tx.router, loans.router, admin.router, tts.router):
+for r in (auth.router, face.router, accounts.router, tx.router, loans.router, savings.router, admin.router, tts.router):
     app.include_router(r)
 
 # Only the web/ folder is served - never bank.db, .env or the source code.

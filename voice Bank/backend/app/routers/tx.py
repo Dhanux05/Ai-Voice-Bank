@@ -12,11 +12,11 @@ from ..services import banking, confirmation, risk
 
 router = APIRouter(prefix="/api/tx", tags=["transactions"])
 
-FACE_KINDS = {"withdraw", "transfer", "loan_apply", "loan_pay"}      # every kind that moves money needs PIN + face
+FACE_KINDS = {"withdraw", "transfer", "loan_apply", "loan_pay", "savings_add", "savings_withdraw"}      # every kind that moves money needs PIN + face
 
 
 def _payload(body: PreviewIn) -> dict:
-    if body.kind in ("withdraw", "transfer", "loan_apply") and body.amount is None:
+    if body.kind in ("withdraw", "transfer", "loan_apply", "savings_add") and body.amount is None:
         raise AppError("INVALID_AMOUNT", 422)
     if body.kind == "transfer" and not body.to_phone:
         raise AppError("INVALID_PHONE", 422)

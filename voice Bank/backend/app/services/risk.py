@@ -60,7 +60,9 @@ def score(*, kind, amount_paise, balance_paise, debits, now, recent_pin_fails=0,
     if recent_pin_fails >= 2:
         add("RECENT_FAILED_PINS")
 
-    if kind == "loan_apply":
+    if kind.startswith("savings"):
+        pass                                   # own money to own pot: only the time-of-day / wrong-PIN signals above
+    elif kind == "loan_apply":
         if loans_last_24h >= 1:
             add("MULTIPLE_LOANS_TODAY")
         if amount >= 500000:

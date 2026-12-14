@@ -17,6 +17,9 @@ class Settings(BaseSettings):
 
     # Storage / serving
     db_path: str = str(BASE_DIR / "bank.db")
+    # Turso (hosted SQLite). When the URL is set it is used instead of db_path.
+    turso_database_url: str = ""
+    turso_auth_token: str = ""
     web_dir: str = str(BASE_DIR / "web")
     port: int = 5000
     cors_origins: str = (

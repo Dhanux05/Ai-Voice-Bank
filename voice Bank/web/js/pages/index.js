@@ -40,7 +40,7 @@
     });
   }
 
-  const ROUTES = { deposit: "deposit.html", withdraw: "withdraw.html", balance: "balance.html", transfer: "transfer.html", loan: "loan.html" };
+  const ROUTES = { deposit: "deposit.html", withdraw: "withdraw.html", balance: "balance.html", transfer: "transfer.html", savings: "savings.html", loan: "loan.html" };
   /* A spoken "deposit", "withdraw"... lights up that tile for a moment, then opens it. */
   let picking = false;
   function pick(k) {
@@ -68,7 +68,7 @@
     A.Voice.listen((text) => {
       if (A.Voice.is(text, "cmd.signout")) return A.ui.signOut();
       // check the more specific words first (a Kannada "withdraw" contains no deposit word, etc.)
-      for (const k of ["withdraw", "deposit", "balance", "transfer", "loan"]) if (A.Voice.is(text, "cmd." + k)) { pick(k); return; }
+      for (const k of ["savings", "withdraw", "deposit", "balance", "transfer", "loan"]) if (A.Voice.is(text, "cmd." + k)) { pick(k); return; }
     });
   }
 

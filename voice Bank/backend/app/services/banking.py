@@ -213,6 +213,50 @@ def plan_loan_pay(conn, acc, p):
     }
 
 
+def active_goal(conn, account_number: int):
+    return conn.execute("SELECT * FROM savings_goals WHERE account_number=? AND status='Active'", (account_number,)).fetchone()
+
+
+def goal_to_dict(g) -> dict:
+    target, saved = to_paise(g["target_amount"]), to_paise(g["saved_amount"])
+    return {"id": g["id"], "name": g["name"], "target": from_paise(target), "saved": from_paise(saved),
+            "remaining": from_paise(max(target - saved, 0)), "full": saved >= target, "status": g["status"],
+            "created_at": iso(g["created_at"])}
+
+
+def plan_savings_add(conn, acc, p):
+    g = active_goal(conn, acc["account_number"])
+    if not g:
+        raise AppError("SAVINGS_NONE", 404)
+    amt = p["amount_paise"]
+    target, saved = to_paise(g["target_amount"]), to_paise(g["saved_amount"])
+    if amt > target - saved:
+        raise AppError("SAVINGS_OVER_TARGET", 400, remaining=from_paise(max(target - saved, 0)))
+    bal = balance_paise(acc)
+    if amt > bal:
+        raise AppError("INSUFFICIENT_FUNDS", 400, balance=from_paise(bal))
+    return {
+        "kind": "savings_add", "amount_paise": amt, "goal": g, "new_recipient": False,
+        "summary": {"kind": "savings_add", "amount": from_paise(amt), "goal_name": g["name"], "target": from_paise(target),
+                    "saved_after": from_paise(saved + amt), "balance_after": from_paise(bal - amt)},
+    }
+
+
+def plan_savings_withdraw(conn, acc, p):
+    g = active_goal(conn, acc["account_number"])
+    if not g:
+        raise AppError("SAVINGS_NONE", 404)
+    target, saved = to_paise(g["target_amount"]), to_paise(g["saved_amount"])
+    if saved < target:
+        raise AppError("SAVINGS_NOT_FULL", 400, remaining=from_paise(target - saved))
+    bal = balance_paise(acc)
+    return {
+        "kind": "savings_withdraw", "amount_paise": saved, "goal": g, "new_recipient": False,
+        "summary": {"kind": "savings_withdraw", "amount": from_paise(saved), "goal_name": g["name"], "target": from_paise(target),
+                    "balance_after": from_paise(bal + saved)},
+    }
+
+
 def plan(conn, acc, kind: str, p: dict):
     if kind == "withdraw":
         return plan_withdraw(conn, acc, p)
@@ -222,6 +266,10 @@ def plan(conn, acc, kind: str, p: dict):
         return plan_loan_apply(conn, acc, p)
     if kind == "loan_pay":
         return plan_loan_pay(conn, acc, p)
+    if kind == "savings_add":
+        return plan_savings_add(conn, acc, p)
+    if kind == "savings_withdraw":
+        return plan_savings_withdraw(conn, acc, p)
     raise AppError("INVALID_KIND", 400)
 
 
@@ -297,6 +345,25 @@ def apply(conn, account_number: int, kind: str, p: dict) -> dict:
                 "interest_component": from_paise(pl["interest"]), "principal_component": from_paise(pl["principal"]),
                 "outstanding_after": from_paise(pl["outstanding_after"]), "loan_status": status,
                 "name": acc["full_name"], "balance_after": from_paise(new_bal)}
+
+    if kind == "savings_add":
+        g = pl["goal"]
+        new_bal = bal - amt
+        _set_balance(conn, account_number, new_bal)
+        conn.execute("UPDATE savings_goals SET saved_amount=? WHERE id=?", (from_paise(to_paise(g["saved_amount"]) + amt), g["id"]))
+        _ledger(conn, txid=txid, from_acc=account_number, to_acc=account_number, kind="Savings Deposit",
+                amount_paise=amt, balance_after_paise=new_bal, owner=account_number, when=now)
+        return {**base, "name": acc["full_name"], "goal_name": g["name"], "saved_after": from_paise(to_paise(g["saved_amount"]) + amt),
+                "target": g["target_amount"], "balance_after": from_paise(new_bal)}
+
+    if kind == "savings_withdraw":
+        g = pl["goal"]
+        new_bal = bal + amt
+        _set_balance(conn, account_number, new_bal)
+        conn.execute("UPDATE savings_goals SET status='Completed', closed_at=? WHERE id=?", (ts(now), g["id"]))
+        _ledger(conn, txid=txid, from_acc=account_number, to_acc=account_number, kind="Savings Withdrawal",
+                amount_paise=amt, balance_after_paise=new_bal, owner=account_number, when=now)
+        return {**base, "name": acc["full_name"], "goal_name": g["name"], "balance_after": from_paise(new_bal)}
 
     raise AppError("INVALID_KIND", 400)
 
@@ -376,9 +443,9 @@ def tx_row_to_item(r, owner: int) -> dict:
     amount = r["amount"] or 0
     if kind == "Transfer":
         direction = "out" if r["from_account"] == owner else "in"
-    elif kind in ("Withdrawal", "Loan EMI Payment"):
+    elif kind in ("Withdrawal", "Loan EMI Payment", "Savings Deposit"):
         direction = "out"
-    elif kind in ("Deposit", "Loan Disbursement"):
+    elif kind in ("Deposit", "Loan Disbursement", "Savings Withdrawal"):
         direction = "in"
     else:                                   # Admin Balance Update stores a signed delta
         direction = "in" if amount >= 0 else "out"

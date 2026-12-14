@@ -356,3 +356,11 @@ body.sheet-open .mic-dock { display: none; }
 .facebox__status { margin: 12px 0 0; font-size: 0.9rem; font-weight: 600; color: var(--muted); min-height: 1.3em; }
 .facebox__status[data-kind="ok"] { color: var(--ok); }
 .facebox__status[data-kind="busy"] { color: var(--accent-ink); }
+
+/* locked savings goal */
+.sv__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sv__amt { font-family: var(--font-display); font-weight: 700; font-size: 2.4rem; letter-spacing: -0.02em; margin-top: 6px; }
+.sv__of { color: var(--muted); font-size: 0.95rem; }
+.sv__bar { height: 12px; border-radius: 999px; background: var(--accent-soft); overflow: hidden; margin: 14px 0 10px; }
+.sv__bar > span { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 999px; transition: width var(--t-med); }
+.sv__note { color: var(--muted); font-size: 0.92rem; margin: 0 0 14px; }

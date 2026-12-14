@@ -667,3 +667,106 @@ def test_old_database_gets_the_face_columns(tmp_path):
     cols = {r[1] for r in conn.execute("PRAGMA table_info(accounts)")}
     assert {"face_descriptor", "face_enrolled_at"} <= cols
     ensure_schema(conn)                       # safe to run again
+
+
+# ---------------------------------------------------------------- locked savings goal
+def make_goal(client, h, target=1000, name="Bike"):
+    return client.post("/api/savings/goal", json={"name": name, "target": target}, headers=h)
+
+
+def test_savings_goal_create_view_and_only_one(two_users):
+    a = login(two_users)
+    assert two_users.get("/api/savings", headers=a).json() == {"goal": None}
+    r = make_goal(two_users, a)
+    assert r.status_code == 201 and r.json()["goal"]["target"] == 1000 and r.json()["goal"]["saved"] == 0
+    assert make_goal(two_users, a, 500).json()["code"] == "SAVINGS_EXISTS"
+    assert two_users.get("/api/savings", headers={"Authorization": a["Authorization"]}).json()["code"] == "PIN_REQUIRED"
+    assert two_users.post("/api/savings/goal", json={"target": -5}, headers=a).status_code == 422
+
+
+def test_savings_add_moves_money_out_of_the_balance_and_locks_it(two_users):
+    a = login(two_users)
+    prev = two_users.post("/api/tx/preview", json={"kind": "savings_add", "amount": 100}, headers=a)
+    assert prev.json()["code"] == "SAVINGS_NONE"
+    make_goal(two_users, a, 1000)
+    p, c = do_tx(two_users, a, {"kind": "savings_add", "amount": 400})
+    assert c.status_code == 200 and c.json()["balance_after"] == 9600 and c.json()["saved_after"] == 400
+    assert balance(two_users, a) == 9600
+    g = two_users.get("/api/savings", headers=a).json()["goal"]
+    assert g["saved"] == 400 and g["remaining"] == 600 and g["full"] is False
+    # cannot be taken out while not full, and it is not spendable: a withdraw above the balance is refused
+    r = two_users.post("/api/tx/preview", json={"kind": "savings_withdraw"}, headers=a)
+    assert r.status_code == 400 and r.json()["code"] == "SAVINGS_NOT_FULL" and r.json()["remaining"] == 600
+    assert two_users.post("/api/tx/preview", json={"kind": "withdraw", "amount": 9601}, headers=a).json()["code"] == "INSUFFICIENT_FUNDS"
+    # shows in the history as money going out
+    items = two_users.get("/api/transactions", headers=a).json()["items"]
+    assert items[0]["type"] == "Savings Deposit" and items[0]["direction"] == "out"
+
+
+def test_savings_cannot_go_over_target_or_over_balance(two_users):
+    a = login(two_users)
+    make_goal(two_users, a, 1000)
+    r = two_users.post("/api/tx/preview", json={"kind": "savings_add", "amount": 1000.01}, headers=a)
+    assert r.status_code == 400 and r.json()["code"] == "SAVINGS_OVER_TARGET" and r.json()["remaining"] == 1000
+    b = login(two_users, "9876543211", "5678")                              # Ravi has only 3000
+    make_goal(two_users, b, 5000)
+    r = two_users.post("/api/tx/preview", json={"kind": "savings_add", "amount": 4000}, headers=b)
+    assert r.json()["code"] == "INSUFFICIENT_FUNDS"
+
+
+def test_savings_full_goal_pays_out_once_in_full(two_users):
+    a = login(two_users)
+    make_goal(two_users, a, 1000)
+    do_tx(two_users, a, {"kind": "savings_add", "amount": 600})
+    do_tx(two_users, a, {"kind": "savings_add", "amount": 400})
+    g = two_users.get("/api/savings", headers=a).json()["goal"]
+    assert g["full"] is True and balance(two_users, a) == 9000
+    p, c = do_tx(two_users, a, {"kind": "savings_withdraw"})
+    assert c.status_code == 200 and c.json()["amount"] == 1000 and c.json()["balance_after"] == 10000
+    assert two_users.get("/api/savings", headers=a).json() == {"goal": None}
+    again = two_users.post("/api/tx/preview", json={"kind": "savings_withdraw"}, headers=a)
+    assert again.json()["code"] == "SAVINGS_NONE"                          # cannot be taken twice
+    assert make_goal(two_users, a, 200).status_code == 201                  # a new goal can be started afterwards
+
+
+def test_savings_wrong_pin_or_face_does_not_move_money(two_users, face_on):
+    a = login(two_users)
+    make_goal(two_users, a, 1000)
+    enroll(two_users, a)
+    prev = two_users.post("/api/tx/preview", json={"kind": "savings_add", "amount": 100}, headers=a).json()
+    r = two_users.post("/api/tx/confirm", json={"token": prev["token"], "pin": "1234"}, headers=a)
+    assert r.json()["code"] == "FACE_REQUIRED"
+    r = two_users.post("/api/tx/confirm", json={"token": prev["token"], "pin": "1234", "face": FAR}, headers=a)
+    assert r.json()["code"] == "FACE_MISMATCH"
+    assert balance(two_users, a) == 10000
+    r = two_users.post("/api/tx/confirm", json={"token": prev["token"], "pin": "1234", "face": NEAR}, headers=a)
+    assert r.status_code == 200 and balance(two_users, a) == 9900
+
+
+def test_empty_goal_can_be_removed_but_a_funded_one_cannot(two_users):
+    a = login(two_users)
+    assert two_users.delete("/api/savings/goal", headers=a).json()["code"] == "SAVINGS_NONE"
+    make_goal(two_users, a, 1000)
+    assert two_users.delete("/api/savings/goal", headers=a).status_code == 200
+    make_goal(two_users, a, 1000)
+    do_tx(two_users, a, {"kind": "savings_add", "amount": 10})
+    r = two_users.delete("/api/savings/goal", headers=a)
+    assert r.status_code == 409 and r.json()["code"] == "SAVINGS_NOT_EMPTY"
+
+
+def test_one_customer_cannot_touch_anothers_savings(two_users):
+    a, b = login(two_users), login(two_users, "9876543211", "5678")
+    make_goal(two_users, a, 1000)
+    assert two_users.get("/api/savings", headers=b).json() == {"goal": None}
+    assert two_users.post("/api/tx/preview", json={"kind": "savings_add", "amount": 10}, headers=b).json()["code"] == "SAVINGS_NONE"
+
+
+def test_old_database_gets_the_savings_table(tmp_path):
+    import sqlite3
+    from app.schema import ensure_schema
+    c = sqlite3.connect(tmp_path / "old.db"); c.row_factory = sqlite3.Row
+    c.execute("CREATE TABLE accounts (account_number INTEGER PRIMARY KEY, full_name TEXT, branch_name TEXT, balance INTEGER, pin TEXT, email TEXT, phone TEXT)")
+    ensure_schema(c)
+    cols = {r[1] for r in c.execute("PRAGMA table_info(savings_goals)")}
+    assert {"id", "account_number", "name", "target_amount", "saved_amount", "status", "created_at", "closed_at"} <= cols
+    c.close()

@@ -13,7 +13,10 @@
     if (kind === "transfer") kv(t("tx.to"), s.to_name + " · " + s.to_phone_masked);
     if (kind === "loan_apply") { kv(t("tx.loan"), App.ui.loanName(s.loan_type)); kv(t("tx.rate"), s.interest_rate + "%"); kv(t("tx.tenure"), t("tx.months", { n: s.tenure_months })); kv(t("tx.emi"), money(s.emi)); }
     if (kind === "loan_pay") { kv(t("tx.loan"), App.ui.loanName(s.loan_name)); kv(t("tx.interest"), money(s.interest_component)); kv(t("tx.principal"), money(s.principal_component)); kv(t("tx.outstanding"), money(s.outstanding_after)); }
+    if (kind === "savings_add" || kind === "savings_withdraw") kv(t("sv.goal"), s.goal_name);
+    if (kind === "savings_add") kv(t("sv.target"), money(s.target));
     kv(t("tx.amount"), money(s.amount));
+    if (kind === "savings_add") kv(t("sv.saved.after"), money(s.saved_after));
     if (kind !== "loan_apply" || s.balance_after != null) kv(t("tx.after"), money(s.balance_after));
     return '<dl class="kv">' + r.join("") + "</dl>";
   }
@@ -21,6 +24,8 @@
   function spoken(kind, s) {
     const a = words(s.amount), after = words(s.balance_after);
     if (kind === "withdraw") return App.t("sp.withdraw", { amount: a, after });
+    if (kind === "savings_add") return App.t("sp.savings_add", { amount: a, saved: words(s.saved_after), after });
+    if (kind === "savings_withdraw") return App.t("sp.savings_withdraw", { amount: a, after });
     if (kind === "transfer") return App.t("sp.transfer", { amount: a, name: s.to_name, last4: App.Words.digits(String(s.to_phone_masked).slice(-4)), after });
     if (kind === "loan_apply") return App.t("sp.loan_apply", { loan: App.ui.loanName(s.loan_type), amount: a, months: App.Words.integer(s.tenure_months), emi: words(s.emi) });
     return App.t("sp.loan_pay", { loan: App.ui.loanName(s.loan_name), amount: a });

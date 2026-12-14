@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Savings</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Figtree:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Sans+Kannada:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles/tokens.css">
+<link rel="stylesheet" href="styles/app.css">
+</head>
+<body>
+<header id="topbar"></header>
+<main class="page" id="main">
+<a class="crumb" href="index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg><span data-i18n="home"></span></a><div class="head"><p class="eyebrow" data-i18n="sv.eyebrow"></p><h1 class="display" data-i18n="sv.title"></h1><p class="lede" data-i18n="sv.sub"></p></div>
+
+<form class="card" id="new-form" novalidate hidden>
+<h2 class="card__title" data-i18n="sv.new.h"></h2>
+<label class="field"><span class="field__label" data-i18n="sv.name"></span><input class="input" id="f-name" maxlength="30" autocomplete="off" data-i18n-ph="sv.name.ph"><span class="field__error" id="e-name" role="alert"></span></label>
+<label class="field"><span class="field__label" data-i18n="sv.target"></span><div class="input-group"><span class="prefix">₹</span><input class="input num" id="f-target" inputmode="decimal" autocomplete="off" placeholder="0.00"></div><span class="field__error" id="e-target" role="alert"></span></label>
+<div class="actions"><button class="btn btn--primary btn--block" id="create" type="submit" data-i18n="sv.create"></button></div>
+</form>
+
+<section class="card" id="goal" hidden>
+<div class="sv__head"><span class="eyebrow" id="g-name"></span><span class="badge" id="g-badge"></span></div>
+<div class="sv__amt num" id="g-saved"></div>
+<div class="sv__of" id="g-of"></div>
+<div class="sv__bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="g-bar"><span id="g-fill"></span></div>
+<p class="sv__note" id="g-note"></p>
+<form id="add-form" novalidate>
+<label class="field"><span class="field__label" data-i18n="sv.add.h"></span><div class="input-group"><span class="prefix">₹</span><input class="input num" id="f-amount" inputmode="decimal" autocomplete="off" placeholder="0.00"></div><span class="field__error" id="e-amount" role="alert"></span></label>
+<div class="actions"><button class="btn btn--primary btn--block" id="add" type="submit" data-i18n="sv.add"></button></div>
+</form>
+<div class="actions"><button class="btn btn--primary btn--block" id="take" type="button" hidden data-i18n="sv.take"></button></div>
+<div class="actions"><button class="btn btn--ghost btn--block" id="remove" type="button" hidden data-i18n="sv.remove"></button></div>
+</section>
+</main>
+<script src="js/i18n.js"></script><script src="js/numwords.js"></script><script src="js/api.js"></script><script src="js/voice.js"></script><script src="js/ui.js"></script><script src="js/face.js"></script>
+<script src="js/txflow.js"></script><script src="js/pages/savings.js"></script>
+</body>
+</html>

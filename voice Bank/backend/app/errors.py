@@ -40,6 +40,11 @@ MESSAGES = {
     "FACE_REQUIRED": "A face check is required for this transaction.",
     "FACE_MISMATCH": "Face did not match.",
     "FACE_ALREADY_ENROLLED": "A face is already registered for this account.",
+    "SAVINGS_EXISTS": "You already have a savings goal. Complete it first.",
+    "SAVINGS_NONE": "You do not have a savings goal yet.",
+    "SAVINGS_OVER_TARGET": "That is more than is left to reach your goal.",
+    "SAVINGS_NOT_FULL": "Savings can be taken out only after the goal is full.",
+    "SAVINGS_NOT_EMPTY": "A goal that already has money in it cannot be removed.",
 }
 
 
@@ -58,6 +63,8 @@ def _field_code(field: str) -> str:
         "to_phone": "INVALID_PHONE",
         "tenure_months": "INVALID_TENURE",
         "loan_type": "INVALID_LOAN_TYPE",
+        "target": "INVALID_AMOUNT",
+        "name": "INVALID_NAME",
         "pin": "PIN_FORMAT",
         "face": "INVALID_FACE",
     }

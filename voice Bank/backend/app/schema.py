@@ -112,6 +112,20 @@ CREATE TABLE IF NOT EXISTS confirmation_tokens (
 )"""
 
 
+SAVINGS_SQL = """
+CREATE TABLE IF NOT EXISTS savings_goals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_number INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  target_amount REAL NOT NULL,
+  saved_amount REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'Active',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  closed_at TEXT,
+  FOREIGN KEY (account_number) REFERENCES accounts(account_number)
+)"""
+
+
 def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
     return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
 
@@ -124,7 +138,7 @@ def _add_column(conn: sqlite3.Connection, table: str, name: str, ddl: str) -> No
 def ensure_schema(conn: sqlite3.Connection) -> list[str]:
     """Create/upgrade tables. Returns human-readable notes (e.g. duplicate phone numbers)."""
     notes: list[str] = []
-    for sql in (ACCOUNTS_SQL, TRANSACTIONS_SQL, LOANS_SQL, LOAN_PAYMENTS_SQL, DEPOSIT_REQ_SQL, SECURITY_SQL, RISK_SQL, TOKENS_SQL):
+    for sql in (ACCOUNTS_SQL, TRANSACTIONS_SQL, LOANS_SQL, LOAN_PAYMENTS_SQL, DEPOSIT_REQ_SQL, SECURITY_SQL, RISK_SQL, TOKENS_SQL, SAVINGS_SQL):
         conn.execute(sql)
     _add_column(conn, "accounts", "pin_attempts", "INTEGER DEFAULT 0")
     _add_column(conn, "accounts", "locked_until", "TEXT")
@@ -139,6 +153,7 @@ def ensure_schema(conn: sqlite3.Connection) -> list[str]:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_risk_acc ON risk_events(account_number, id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_loans_acc ON loans(account_number)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_dreq ON deposit_requests(status, created_at)")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_savings_active ON savings_goals(account_number) WHERE status='Active'")   # one live goal per customer
     try:
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS ux_accounts_phone ON accounts(phone) "

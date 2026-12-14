@@ -46,7 +46,7 @@ class FaceEnrollIn(BaseModel):
 
 
 class PreviewIn(BaseModel):
-    kind: Literal["withdraw", "transfer", "loan_apply", "loan_pay"]
+    kind: Literal["withdraw", "transfer", "loan_apply", "loan_pay", "savings_add", "savings_withdraw"]
     amount: Optional[Amount] = None
     to_phone: Optional[Phone] = None
     loan_type: Optional[str] = None
@@ -59,6 +59,11 @@ class ConfirmIn(BaseModel):
     pin: Pin
     acknowledge_risk: bool = False
     face: Optional[FaceVector] = None
+
+
+class SavingsGoalIn(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30)] = "My savings"
+    target: Amount
 
 
 class EmiIn(BaseModel):

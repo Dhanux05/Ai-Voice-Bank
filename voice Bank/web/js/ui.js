@@ -63,7 +63,7 @@
     const code = err.code || "generic";
     const d = err.data || {};
     const vars = Object.assign({}, d);
-    ["due", "min", "max"].forEach((k) => { if (k in vars && code !== "LOAN_TENURE_RANGE") vars[k] = ui.money(vars[k]); });
+    ["due", "min", "max", "remaining"].forEach((k) => { if (k in vars && code !== "LOAN_TENURE_RANGE") vars[k] = ui.money(vars[k]); });
     const key = "err." + code;
     const msg = App.t(key, vars);
     return msg === key ? App.t("err.generic") : msg;
@@ -285,6 +285,7 @@
     }
     if (kind === "deposit_request") rows.push([T("tx.status"), T("dep.st." + (result.status || "Pending"))]);
     if (result.loan_name) rows.push([T("tx.loan"), App.ui.loanName(result.loan_name)]);
+    if (result.goal_name) rows.push([T("sv.goal"), result.goal_name]);
     rows.push([T("r.amount"), ui.money(result.amount)]);
     if (result.balance_after != null) rows.push([T("r.balance"), ui.money(result.balance_after)]);
     const trs = rows.map((r) => "<tr><th>" + App.esc(r[0]) + "</th><td>" + App.esc(r[1]) + "</td></tr>").join("");
