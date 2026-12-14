@@ -36,6 +36,10 @@ MESSAGES = {
     "FIELD_READONLY": "This field cannot be changed.",
     "TTS_UNAVAILABLE": "Voice service is not available.",
     "RATE_LIMITED": "Too many requests.",
+    "FACE_NOT_ENROLLED": "Register your face first.",
+    "FACE_REQUIRED": "A face check is required for this transaction.",
+    "FACE_MISMATCH": "Face did not match.",
+    "FACE_ALREADY_ENROLLED": "A face is already registered for this account.",
 }
 
 
@@ -55,6 +59,7 @@ def _field_code(field: str) -> str:
         "tenure_months": "INVALID_TENURE",
         "loan_type": "INVALID_LOAN_TYPE",
         "pin": "PIN_FORMAT",
+        "face": "INVALID_FACE",
     }
     return mapping.get(field, "INVALID_" + field.upper())
 
@@ -78,7 +83,7 @@ def install(app: FastAPI) -> None:
                     content={"code": "FIELD_READONLY", "message": MESSAGES["FIELD_READONLY"], "field": field},
                 )
         first = errors[0] if errors else {"loc": ("body", "input")}
-        field = str(first["loc"][-1])
+        field = next((str(p) for p in reversed(first["loc"]) if isinstance(p, str)), "input")   # skip list indexes
         return JSONResponse(
             status_code=422,
             content={"code": _field_code(field), "message": f"Invalid value for {field}.", "field": field},

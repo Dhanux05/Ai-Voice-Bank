@@ -131,6 +131,8 @@ def ensure_schema(conn: sqlite3.Connection) -> list[str]:
     _add_column(conn, "accounts", "disabled", "INTEGER DEFAULT 0")
     _add_column(conn, "accounts", "disabled_at", "TEXT")
     _add_column(conn, "accounts", "created_at", "TEXT")
+    _add_column(conn, "accounts", "face_descriptor", "TEXT")       # JSON array of 128 numbers, NULL until registered
+    _add_column(conn, "accounts", "face_enrolled_at", "TEXT")
     _add_column(conn, "transactions", "owner_account", "INTEGER")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_tx_owner ON transactions(owner_account, id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sec ON security_events(account_number, kind, created_at)")

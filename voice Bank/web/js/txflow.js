@@ -59,22 +59,26 @@
 
   /** run({kind, payload, titleKey, successKey, onDone}) -> shows review sheet; resolves when finished. */
   async function run(opts) {
+    if (App.Face && !(await App.Face.ensureEnrolled())) { if (opts.onCancel) opts.onCancel(); return; }   // a face must be registered first
     let pv;
     try { pv = await App.api.post("/api/tx/preview", Object.assign({ kind: opts.kind }, opts.payload)); }
     catch (e) { App.ui.toast(App.ui.errMsg(e), "error"); throw e; }
 
     const s = pv.summary, needAck = pv.requires_acknowledgement;
+    const needFace = !!(App.Face && App.Face.required());
     const sheet = App.ui.sheet(
       '<h2 class="sheet__title">' + E(App.t("tx.review")) + "</h2>" +
-      rows(opts.kind, s) + riskBox(pv.risk) +
+      rows(opts.kind, s) + riskBox(pv.risk) + (needFace ? App.Face.blockHtml() : "") +
       '<label class="field"><span class="field__label">' + E(App.t("tx.enterpin")) + '</span><input class="input input--pin" id="tf-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4" aria-describedby="tf-err"></label>' +
       (needAck ? '<label class="check mt-2"><input type="checkbox" id="tf-ack"><span>' + E(App.t("risk.ack")) + "</span></label>" : "") +
       '<span class="field__error" id="tf-err" role="alert"></span>' +
       '<div class="actions actions--row"><button class="btn btn--ghost" id="tf-cancel" type="button">' + E(App.t("cancel")) + '</button><button class="btn btn--primary" id="tf-ok" type="button">' + E(App.t("confirm")) + "</button></div>",
-      { escape: true, onClose: () => { App.Voice.stopSpeaking(); if (!finished && opts.onCancel) opts.onCancel(); App.Voice.listen(opts.pageHandler || null, false); } }
+      { escape: true, onClose: () => { if (face) face.stop(); App.Voice.stopSpeaking(); if (!finished && opts.onCancel) opts.onCancel(); App.Voice.listen(opts.pageHandler || null, false); } }
     );
     let finished = false;
     const el = sheet.el, pin = el.querySelector("#tf-pin"), ok = el.querySelector("#tf-ok"), err = el.querySelector("#tf-err"), ack = el.querySelector("#tf-ack");
+    const face = needFace ? App.Face.attach(el) : null;       // camera opens now so the face check is quick
+    if (face) face.start().catch((e) => { err.textContent = App.ui.errMsg(e); });
     pin.addEventListener("input", () => { pin.value = pin.value.replace(/\D/g, "").slice(0, 4); err.textContent = ""; pin.removeAttribute("aria-invalid"); });
     el.querySelector("#tf-cancel").addEventListener("click", () => { App.Voice.say("sp.cancelled"); sheet.close(); });
 
@@ -83,7 +87,8 @@
       if (needAck && !ack.checked) { err.textContent = App.t("err.RISK_ACK_REQUIRED"); return; }
       await App.ui.busy(ok, async () => {
         try {
-          const result = await App.api.post("/api/tx/confirm", { token: pv.token, pin: pin.value, acknowledge_risk: !!(ack && ack.checked) });
+          const faceVec = face ? await face.capture() : undefined;     // 128 numbers, never the picture
+          const result = await App.api.post("/api/tx/confirm", { token: pv.token, pin: pin.value, acknowledge_risk: !!(ack && ack.checked), face: faceVec });
           finished = true;
           sheet.close();
           if (result.balance_after != null && App.session.account()) { const a = App.session.account(); a.balance = result.balance_after; App.session.setAccount(a); }
@@ -91,7 +96,7 @@
         } catch (e) {
           err.textContent = App.ui.errMsg(e);
           if (e.code === "INVALID_PIN" || e.code === "RISK_ACK_REQUIRED") { pin.value = ""; pin.setAttribute("aria-invalid", "true"); pin.focus(); }
-          else if (["TOKEN_EXPIRED", "TOKEN_USED", "TOKEN_INVALID", "INSUFFICIENT_FUNDS", "ACCOUNT_LOCKED", "AMOUNT_EXCEEDS_DUE", "LOAN_CLOSED"].includes(e.code)) {
+          else if (["TOKEN_EXPIRED", "TOKEN_USED", "TOKEN_INVALID", "INSUFFICIENT_FUNDS", "ACCOUNT_LOCKED", "AMOUNT_EXCEEDS_DUE", "LOAN_CLOSED", "FACE_NOT_ENROLLED"].includes(e.code)) {
             finished = true; sheet.close(); App.ui.toast(App.ui.errMsg(e), "error"); if (opts.onDone) opts.onDone(null, e);
           }
           App.Voice.speak(App.ui.errMsg(e));
@@ -116,6 +121,7 @@
     if (pv.risk.level === "medium") intro.push(App.t("sp.risk.medium"));
     if (pv.risk.level === "high") intro.push(App.t("sp.risk.high"));
     intro.push(App.t("tx.say.pin"));
+    if (needFace) intro.push(App.t("face.say.verify"));
     App.Voice.speak(intro.join(" "));
   }
 

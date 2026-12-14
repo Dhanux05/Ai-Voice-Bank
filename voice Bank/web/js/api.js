@@ -30,7 +30,7 @@
     account() { try { return JSON.parse(store.get("avb_acct") || "null"); } catch (e) { return null; } },
     set(token, account) { store.set("avb_token", token); store.set("avb_acct", JSON.stringify(account)); },
     setAccount(account) { store.set("avb_acct", JSON.stringify(account)); },
-    clear() { store.del("avb_token"); store.del("avb_acct"); },
+    clear() { store.del("avb_token"); store.del("avb_acct"); store.del("avb_face_asked"); },
     active: () => !!store.get("avb_token"),
   };
 

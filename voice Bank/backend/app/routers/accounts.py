@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Query
 
 from ..db import get_db, immediate
 from ..schemas import DepositIn
-from ..security import verified_account
+from ..security import require_face, verified_account
 from ..money import to_paise
 from ..services import banking
 from .auth import public_account
@@ -36,7 +36,8 @@ def transactions(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge
 
 @router.post("/deposit")
 def deposit(body: DepositIn, acc=Depends(verified_account), conn=Depends(get_db)):
-    """A deposit is only a request. It is credited after an admin approves it."""
+    """A deposit is only a request. It is credited after an admin approves it. Needs the PIN and a matching face."""
+    require_face(conn, acc, body.face)
     with immediate(conn):
         return banking.create_deposit_request(conn, acc["account_number"], to_paise(body.amount))
 

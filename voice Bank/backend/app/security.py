@@ -79,6 +79,59 @@ def check_pin(conn, acc, pin: str, *, login: bool = False) -> None:
         raise error
 
 
+# ---- face check ------------------------------------------------------------------------------------
+def face_distance(a, b) -> float:
+    return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
+
+
+def check_face(conn, acc, face) -> None:
+    """Compare a fresh face descriptor with the registered one. Raises AppError.
+
+    Wrong faces are counted in their own window (security_events 'face_fail'), so a correct PIN cannot reset
+    the count; after max_pin_attempts misses the account is locked like it is for wrong PINs.
+    """
+    acc_no = acc["account_number"]
+    error = None
+    with immediate(conn):
+        now = utcnow()
+        row = conn.execute("SELECT * FROM accounts WHERE account_number=?", (acc_no,)).fetchone()
+        until = parse_ts(row["locked_until"]) if row and row["locked_until"] else None
+        if not row:
+            error = AppError("UNAUTHORIZED", 401)
+        elif row["disabled"]:
+            error = AppError("ACCOUNT_DISABLED", 403)
+        elif until and until > now:
+            error = AppError("ACCOUNT_LOCKED", 423, minutes=max(1, math.ceil((until - now).total_seconds() / 60)))
+        elif not row["face_descriptor"]:
+            error = AppError("FACE_NOT_ENROLLED", 403)
+        elif face_distance(json.loads(row["face_descriptor"]), face) > settings.face_match_threshold:
+            conn.execute("INSERT INTO security_events(account_number, kind) VALUES (?, 'face_fail')", (acc_no,))
+            since = ts(now - timedelta(minutes=settings.lock_minutes))
+            fails = conn.execute(
+                "SELECT COUNT(*) c FROM security_events WHERE account_number=? AND kind='face_fail' AND created_at>=?",
+                (acc_no, since),
+            ).fetchone()["c"]
+            if fails >= settings.max_pin_attempts:
+                conn.execute("UPDATE accounts SET locked_until=? WHERE account_number=?",
+                             (ts(now + timedelta(minutes=settings.lock_minutes)), acc_no))
+                error = AppError("ACCOUNT_LOCKED", 423, minutes=settings.lock_minutes)
+            else:
+                error = AppError("FACE_MISMATCH", 401, attempts_left=settings.max_pin_attempts - fails)
+    if error:
+        raise error
+
+
+def require_face(conn, acc, face) -> None:
+    """Gate for credit/debit: the account must have a registered face and the request must carry a matching one."""
+    if not settings.face_required:
+        return
+    if not acc["face_descriptor"]:
+        raise AppError("FACE_NOT_ENROLLED", 403)
+    if face is None:
+        raise AppError("FACE_REQUIRED", 400)
+    check_face(conn, acc, face)
+
+
 # ---- session tokens (stateless, HMAC signed) ----------------------------------------------------------
 def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()

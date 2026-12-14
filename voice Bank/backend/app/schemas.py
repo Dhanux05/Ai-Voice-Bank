@@ -21,6 +21,7 @@ Phone = Annotated[str, BeforeValidator(_digits), StringConstraints(pattern=r"^\d
 Pin = Annotated[str, StringConstraints(pattern=r"^\d{4}$")]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=60)]
 Amount = Annotated[Decimal, Field(gt=0, le=Decimal(settings.max_amount), max_digits=12, decimal_places=2)]
+FaceVector = Annotated[list[Annotated[float, Field(ge=-10, le=10)]], Field(min_length=128, max_length=128)]
 
 
 class RegisterIn(BaseModel):
@@ -37,6 +38,11 @@ class LoginIn(BaseModel):
 
 class DepositIn(BaseModel):
     amount: Amount
+    face: Optional[FaceVector] = None
+
+
+class FaceEnrollIn(BaseModel):
+    face: FaceVector
 
 
 class PreviewIn(BaseModel):
@@ -52,6 +58,7 @@ class ConfirmIn(BaseModel):
     token: str = Field(min_length=10, max_length=200)
     pin: Pin
     acknowledge_risk: bool = False
+    face: Optional[FaceVector] = None
 
 
 class EmiIn(BaseModel):

@@ -234,20 +234,24 @@
     return new Promise((resolve) => {
       let done = false;
       const E = App.esc;
+      const needFace = !!(opts.face && App.Face && App.Face.required());     // PIN + face for credit and debit
       const s = ui.sheet(
         '<h2 class="sheet__title">' + E(App.t(opts.title)) + "</h2>" +
         '<label class="field"><span class="field__label">' + E(App.t("f.pin")) + '</span><input class="input input--pin" id="pn-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4"></label>' +
+        (needFace ? App.Face.blockHtml() : "") +
         '<span class="field__error" id="pn-err" role="alert"></span>' +
         '<div class="actions actions--row"><button class="btn btn--ghost" id="pn-cancel" type="button">' + E(App.t("cancel")) + '</button><button class="btn btn--primary" id="pn-ok" type="button">' + E(App.t("continue")) + "</button></div>",
-        { escape: true, onClose: () => { App.Voice.stopSpeaking(); App.Voice.listen(opts.pageHandler || null, false); if (!done) resolve(null); } }
+        { escape: true, onClose: () => { if (face) face.stop(); App.Voice.stopSpeaking(); App.Voice.listen(opts.pageHandler || null, false); if (!done) resolve(null); } }
       );
       const pin = s.el.querySelector("#pn-pin"), err = s.el.querySelector("#pn-err"), ok = s.el.querySelector("#pn-ok");
+      const face = needFace ? App.Face.attach(s.el) : null;
+      if (face) face.start().catch((e) => { err.textContent = ui.errMsg(e); });
       pin.addEventListener("input", () => { pin.value = pin.value.replace(/\D/g, "").slice(0, 4); err.textContent = ""; });
       async function submit() {
         if (!/^\d{4}$/.test(pin.value)) { err.textContent = App.t("tx.pinfirst"); return; }
         await ui.busy(ok, async () => {
-          try { const r = await opts.run(pin.value); done = true; s.close(); resolve(r); }
-          catch (e) { err.textContent = ui.errMsg(e); pin.value = ""; pin.focus(); App.Voice.speak(ui.errMsg(e)); }
+          try { const fv = face ? await face.capture() : undefined; const r = await opts.run(pin.value, fv); done = true; s.close(); resolve(r); }
+          catch (e) { err.textContent = ui.errMsg(e); if (!/^(FACE|CAMERA)_/.test(e.code || "")) { pin.value = ""; pin.focus(); } App.Voice.speak(ui.errMsg(e)); }
         });
       }
       ok.addEventListener("click", submit);

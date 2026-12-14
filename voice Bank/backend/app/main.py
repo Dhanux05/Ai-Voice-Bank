@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from . import errors
 from .config import settings
 from .db import connect
-from .routers import accounts, admin, auth, loans, tts, tx
+from .routers import accounts, admin, auth, face, loans, tts, tx
 from .schema import ensure_schema
 
 
@@ -56,7 +56,7 @@ async def security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")
-    response.headers.setdefault("Permissions-Policy", "microphone=(self)")
+    response.headers.setdefault("Permissions-Policy", "microphone=(self), camera=(self)")
     response.headers.setdefault("X-Frame-Options", "DENY")
     if request.url.path not in ("/docs", "/redoc"):          # the dev-only docs pages load from a CDN
         response.headers.setdefault("Content-Security-Policy", CSP)
@@ -77,7 +77,7 @@ def health():
         conn.close()
 
 
-for r in (auth.router, accounts.router, tx.router, loans.router, admin.router, tts.router):
+for r in (auth.router, face.router, accounts.router, tx.router, loans.router, admin.router, tts.router):
     app.include_router(r)
 
 # Only the web/ folder is served - never bank.db, .env or the source code.

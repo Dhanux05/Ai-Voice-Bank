@@ -21,6 +21,7 @@ def db_path(tmp_path):
     settings.db_path = str(tmp_path / "test.db")
     settings.admin_token = "test-admin"
     settings.tts_cache_dir = str(tmp_path / "tts")
+    settings.face_required = False          # the face tests below switch it on; the older tests do not use a camera
     limiter.reset()
     conn = connect()
     ensure_schema(conn)

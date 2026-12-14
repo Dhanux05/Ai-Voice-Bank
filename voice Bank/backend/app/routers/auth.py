@@ -22,6 +22,8 @@ def public_account(row) -> dict:
         "phone": row["phone"],
         "branch_name": row["branch_name"],
         "balance": from_paise(to_paise(row["balance"] or 0)),
+        "face_enrolled": bool(row["face_descriptor"]),
+        "face_required": settings.face_required,
     }
 
 
@@ -51,6 +53,8 @@ def register(body: RegisterIn, request: Request, conn=Depends(get_db)):
         "phone": body.phone,
         "branch_name": body.branch_name,
         "balance": 0,
+        "face_enrolled": False,
+        "face_required": settings.face_required,
     }
 
 

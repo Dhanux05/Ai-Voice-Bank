@@ -60,6 +60,11 @@
     const first = String(acc.full_name || "").split(" ")[0];
     $("#hello").textContent = A.t("menu.hello", { name: first });
     A.Voice.speak(A.t("menu.hello", { name: first }) + ". " + A.t("menu.say"));
+    // First sign-in without a registered face: offer to register it now (not asked at sign-up).
+    if (A.Face && A.Face.required() && !acc.face_enrolled && !ss.get("avb_face_asked")) {
+      ss.set("avb_face_asked", "1");
+      setTimeout(() => A.Face.ensureEnrolled({ allowLater: true }), 1500);
+    }
     A.Voice.listen((text) => {
       if (A.Voice.is(text, "cmd.signout")) return A.ui.signOut();
       // check the more specific words first (a Kannada "withdraw" contains no deposit word, etc.)

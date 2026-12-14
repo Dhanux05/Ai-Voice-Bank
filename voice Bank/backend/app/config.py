@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     max_amount: int = 10_000_000          # rupees, per transaction
     confirm_ttl_seconds: int = 120
 
+    # Face authentication: money movement needs the PIN plus a matching face.
+    # The browser turns a camera frame into 128 numbers (a "descriptor"); only those numbers are stored.
+    face_required: bool = True
+    face_match_threshold: float = 0.5     # max Euclidean distance between two descriptors (lower = stricter)
+
     # Risk thresholds (score 0-100)
     risk_medium: int = 30
     risk_high: int = 60

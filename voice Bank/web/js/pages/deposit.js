@@ -6,7 +6,8 @@
     const amt = amountVal();
     $("#e-amount").textContent = "";
     if (!(amt > 0) || !/^\d+(\.\d{1,2})?$/.test($("#f-amount").value.trim())) { $("#e-amount").textContent = A.t("err.INVALID_AMOUNT"); return; }
-    const r = await A.ui.pinSheet({ title: "tx.enterpin", pageHandler: onVoice, run: (pin) => A.api.post("/api/deposit", { amount: amt }, { pin }) });
+    if (A.Face && !(await A.Face.ensureEnrolled())) return;                 // a face must be registered first
+    const r = await A.ui.pinSheet({ title: "tx.enterpin", pageHandler: onVoice, face: true, run: (pin, face) => A.api.post("/api/deposit", { amount: amt, face }, { pin }) });
     if (r) { $("#f-amount").value = ""; pending(r); }
   }
   /** A deposit is only a request: it is credited after an admin approves it. */

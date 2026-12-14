@@ -7,10 +7,12 @@ from ..db import get_db, immediate, ts, utcnow
 from ..errors import AppError
 from ..money import from_paise, to_paise
 from ..schemas import ConfirmIn, PreviewIn
-from ..security import check_pin, current_account
+from ..security import check_pin, current_account, require_face
 from ..services import banking, confirmation, risk
 
 router = APIRouter(prefix="/api/tx", tags=["transactions"])
+
+FACE_KINDS = {"withdraw", "transfer", "loan_apply", "loan_pay"}      # every kind that moves money needs PIN + face
 
 
 def _payload(body: PreviewIn) -> dict:
@@ -74,6 +76,8 @@ def confirm(body: ConfirmIn, acc=Depends(current_account), conn=Depends(get_db))
     if tok["risk_level"] == "high" and not body.acknowledge_risk:
         raise AppError("RISK_ACK_REQUIRED", 400)
     check_pin(conn, acc, body.pin)                                # wrong PIN never consumes the token
+    if tok["kind"] in FACE_KINDS:
+        require_face(conn, acc, body.face)                        # wrong face never consumes the token either
 
     try:
         with immediate(conn):

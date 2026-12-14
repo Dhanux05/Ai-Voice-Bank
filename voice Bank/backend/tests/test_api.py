@@ -552,3 +552,118 @@ def test_security_headers_and_production_checks(client, monkeypatch):
     monkeypatch.setattr(settings, "secret_key", "dev-secret-change-me")
     monkeypatch.setattr(settings, "admin_token", "short")
     assert len(settings.production_problems()) == 2
+
+
+# ---------------------------------------------------------------- face authentication
+SAME = [0.1] * 128
+NEAR = [0.11] * 128      # distance about 0.11, same person
+FAR = [0.3] * 128        # distance about 2.3, someone else
+
+
+def enroll(client, headers, face=SAME):
+    return client.post("/api/face/enroll", json={"face": face}, headers={"Authorization": headers["Authorization"]})
+
+
+@pytest.fixture()
+def face_on(monkeypatch):
+    monkeypatch.setattr(settings, "face_required", True)
+
+
+def test_face_enroll_once_and_flag_in_account(two_users, face_on):
+    h = login(two_users)
+    bearer = {"Authorization": h["Authorization"]}
+    assert two_users.get("/api/auth/me", headers=bearer).json()["face_enrolled"] is False
+    r = enroll(two_users, h)
+    assert r.status_code == 201 and r.json() == {"face_enrolled": True}
+    assert two_users.get("/api/auth/me", headers=bearer).json()["face_enrolled"] is True
+    assert enroll(two_users, h, NEAR).status_code == 409                       # cannot be replaced
+    conn = connect()
+    stored = conn.execute("SELECT face_descriptor, face_enrolled_at FROM accounts WHERE phone='9876543210'").fetchone()
+    conn.close()
+    assert len(json.loads(stored["face_descriptor"])) == 128 and stored["face_enrolled_at"]
+    # never leaked: not in the login/me/balance output nor the admin user list
+    assert "face_descriptor" not in json.dumps(two_users.get("/api/balance", headers=h).json())
+    users = two_users.get("/api/admin/users", headers={"X-Admin-Token": "test-admin"}).text
+    assert "face_descriptor" not in users
+
+
+def test_face_enroll_rejects_bad_data_and_needs_login(two_users, face_on):
+    h = login(two_users)
+    for bad in ([0.1] * 127, [0.1] * 129, ["a"] * 128, [99.0] * 128, None):
+        r = two_users.post("/api/face/enroll", json={"face": bad}, headers={"Authorization": h["Authorization"]})
+        assert r.status_code == 422 and r.json()["code"] == "INVALID_FACE", (bad, r.text)
+    assert two_users.post("/api/face/enroll", json={"face": SAME}).status_code == 401
+
+
+def test_money_movement_needs_registered_face(two_users, face_on):
+    a = login(two_users)
+    prev = two_users.post("/api/tx/preview", json={"kind": "withdraw", "amount": 100}, headers=a).json()
+    body = {"token": prev["token"], "pin": "1234", "face": SAME}
+    r = two_users.post("/api/tx/confirm", json=body, headers=a)
+    assert r.status_code == 403 and r.json()["code"] == "FACE_NOT_ENROLLED"
+    assert balance(two_users, a) == 10000
+    assert enroll(two_users, a).status_code == 201
+    r = two_users.post("/api/tx/confirm", json={"token": prev["token"], "pin": "1234"}, headers=a)
+    assert r.status_code == 400 and r.json()["code"] == "FACE_REQUIRED"        # PIN alone is not enough any more
+    r = two_users.post("/api/tx/confirm", json={**body, "face": FAR}, headers=a)
+    assert r.status_code == 401 and r.json()["code"] == "FACE_MISMATCH" and r.json()["attempts_left"] == 4
+    assert balance(two_users, a) == 10000
+    r = two_users.post("/api/tx/confirm", json={**body, "face": NEAR}, headers=a)  # the token survived the failed tries
+    assert r.status_code == 200 and balance(two_users, a) == 9900
+
+
+def test_every_money_kind_is_face_protected(two_users, face_on):
+    a = login(two_users)
+    enroll(two_users, a)
+    for payload in ({"kind": "transfer", "amount": 50, "to_phone": "9876543211"},
+                    {"kind": "loan_apply", "amount": 10000, "loan_type": "personal", "tenure_months": 12}):
+        prev = two_users.post("/api/tx/preview", json=payload, headers=a).json()
+        r = two_users.post("/api/tx/confirm", json={"token": prev["token"], "pin": "1234", "acknowledge_risk": True}, headers=a)
+        assert r.json()["code"] == "FACE_REQUIRED", payload
+
+
+def test_deposit_needs_pin_and_face(two_users, face_on):
+    a = login(two_users)
+    r = two_users.post("/api/deposit", json={"amount": 500, "face": SAME}, headers=a)
+    assert r.status_code == 403 and r.json()["code"] == "FACE_NOT_ENROLLED"
+    enroll(two_users, a)
+    assert two_users.post("/api/deposit", json={"amount": 500}, headers=a).json()["code"] == "FACE_REQUIRED"
+    r = two_users.post("/api/deposit", json={"amount": 500, "face": FAR}, headers=a)
+    assert r.status_code == 401 and r.json()["code"] == "FACE_MISMATCH"
+    assert two_users.get("/api/deposit-requests", headers=a).json()["items"] == []
+    r = two_users.post("/api/deposit", json={"amount": 500, "face": NEAR}, headers=a)
+    assert r.status_code == 200 and r.json()["status"] == "Pending"
+
+
+def test_wrong_faces_lock_the_account_even_with_the_right_pin(two_users, face_on):
+    a = login(two_users)
+    enroll(two_users, a)
+    codes = [two_users.post("/api/deposit", json={"amount": 5, "face": FAR}, headers=a).json()["code"] for _ in range(5)]
+    assert codes == ["FACE_MISMATCH"] * 4 + ["ACCOUNT_LOCKED"]
+    r = two_users.post("/api/deposit", json={"amount": 5, "face": SAME}, headers=a)
+    assert r.status_code == 423 and r.json()["code"] == "ACCOUNT_LOCKED"       # right face, still locked
+
+
+def test_balance_and_history_do_not_need_a_face(two_users, face_on):
+    a = login(two_users)
+    assert two_users.get("/api/balance", headers=a).status_code == 200
+    assert two_users.get("/api/transactions", headers=a).status_code == 200
+
+
+def test_face_can_be_switched_off(two_users):
+    a = login(two_users)                      # settings.face_required is False here (see conftest)
+    assert two_users.get("/api/auth/me", headers={"Authorization": a["Authorization"]}).json()["face_required"] is False
+    _, c = do_tx(two_users, a, {"kind": "withdraw", "amount": 100})
+    assert c.status_code == 200
+
+
+def test_old_database_gets_the_face_columns(tmp_path):
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE accounts (account_number INTEGER PRIMARY KEY, full_name VARCHAR(50), branch_name VARCHAR(50), balance INTEGER, pin VARCHAR(80), email VARCHAR(100), phone VARCHAR(20))")
+    from app.schema import ensure_schema
+    ensure_schema(conn)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(accounts)")}
+    assert {"face_descriptor", "face_enrolled_at"} <= cols
+    ensure_schema(conn)                       # safe to run again
